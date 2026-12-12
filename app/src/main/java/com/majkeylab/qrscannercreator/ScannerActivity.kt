@@ -2,9 +2,10 @@ package com.majkeylab.qrscannercreator
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -17,6 +18,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.lifecycle.awaitInstance
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -36,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -44,10 +47,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,8 +64,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.lifecycleScope
+import androidx.core.os.BundleCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -71,12 +77,20 @@ import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class ScannerActivity : ComponentActivity() {
+    private sealed interface Input {
+        data object Scanner : Input
+        data object Manual : Input
+        data class Gallery(val image: Uri? = null) : Input
+    }
+
+    private var input by mutableStateOf<Input>(Input.Scanner)
     private var cameraGranted by mutableStateOf(false)
     private var galleryError by mutableStateOf<String?>(null)
 
@@ -87,94 +101,158 @@ class ScannerActivity : ComponentActivity() {
 
     private val galleryPicker =
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            if (uri == null) return@registerForActivityResult
-            galleryError = null
-            lifecycleScope.launch {
-                runCatching { withContext(Dispatchers.IO) { decodeGalleryQr(uri) } }
-                    .onSuccess { raw ->
-                        if (raw == null) {
-                            galleryError = getString(R.string.no_qr_in_image)
-                        } else {
-                            finishWithResult(raw)
-                        }
-                    }.onFailure { galleryError = getString(R.string.image_scan_failed) }
-            }
+            input = if (uri == null) Input.Scanner else Input.Gallery(uri)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState?.getBoolean(MANUAL_ENTRY_OPEN) == true) input = Input.Manual
+        if (savedInstanceState?.containsKey(GALLERY_IMAGE) == true) {
+            input = Input.Gallery(BundleCompat.getParcelable(savedInstanceState, GALLERY_IMAGE, Uri::class.java))
+        }
         enableEdgeToEdge()
-        cameraGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         setContent {
             QrTheme {
+                val current = input
+                if (current is Input.Gallery) {
+                    current.image?.let { uri ->
+                        LaunchedEffect(uri) { scanImage(uri) }
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        CircularProgressIndicator()
+                        TextButton(onClick = ::finish) { Text(stringResource(R.string.scanner_close)) }
+                    }
+                    return@QrTheme
+                }
                 ScannerScreen(
                     cameraGranted = cameraGranted,
                     galleryError = galleryError,
+                    scannerActive = ::scannerActive,
                     onRequestCamera = { permissionRequest.launch(Manifest.permission.CAMERA) },
-                    onPickImage = {
-                        galleryError = null
-                        galleryPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
-                    },
-                    onResult = ::finishWithResult,
+                    onPickImage = ::pickImage,
+                    onEnterManually = { if (scannerActive()) input = Input.Manual },
+                    onResult = ::onCameraResult,
                     onClose = ::finish,
                 )
+                if (current == Input.Manual) {
+                    ManualEntryDialog(
+                        onDismiss = { input = Input.Scanner },
+                        onResult = ::finishWithResult,
+                    )
+                }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        cameraGranted = hasCameraPermission()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        when (val current = input) {
+            Input.Scanner -> Unit
+            Input.Manual -> outState.putBoolean(MANUAL_ENTRY_OPEN, true)
+            // A null image means the system picker has not returned yet.
+            is Input.Gallery -> outState.putParcelable(GALLERY_IMAGE, current.image)
+        }
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun scannerActive(): Boolean = input == Input.Scanner && !isFinishing
+
+    private fun pickImage() {
+        if (!scannerActive()) return
+        input = Input.Gallery()
+        galleryError = null
+        try {
+            galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } catch (_: ActivityNotFoundException) {
+            galleryError = getString(R.string.image_scan_failed)
+            input = Input.Scanner
+        }
+    }
+
+    private suspend fun scanImage(uri: Uri) {
+        try {
+            val raw = withContext(Dispatchers.IO) { decodeGalleryQr(uri) }
+            if (raw != null) {
+                finishWithResult(raw)
+                return
+            }
+            galleryError = getString(R.string.no_qr_in_image)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: OutOfMemoryError) {
+            // Even a bounded gallery image can exceed the remaining heap.
+            galleryError = getString(R.string.image_scan_failed)
+        } catch (_: Exception) {
+            galleryError = getString(R.string.image_scan_failed)
+        }
+        input = Input.Scanner
+    }
+
+    internal fun onCameraResult(raw: String) {
+        // A frame can arrive after a tap but before Compose disposes the preview.
+        if (scannerActive() && lifecycle.currentState == Lifecycle.State.RESUMED && hasCameraPermission()) {
+            finishWithResult(raw)
         }
     }
 
     private fun finishWithResult(raw: String) {
-        if (raw.isBlank()) return
-        runOnUiThread {
-            setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_RESULT, raw))
-            finish()
-        }
+        if (isFinishing || isDestroyed || raw.isBlank()) return
+        setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_RESULT, raw))
+        finish()
     }
 
     private fun decodeGalleryQr(uri: Uri): String? {
-        val source = ImageDecoder.createSource(contentResolver, uri)
-        val bitmap =
-            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                val largest = maxOf(info.size.width, info.size.height)
-                if (largest > MAX_GALLERY_DIMENSION) {
-                    val scale = MAX_GALLERY_DIMENSION.toDouble() / largest
-                    decoder.setTargetSize(
-                        (info.size.width * scale).roundToInt(),
-                        (info.size.height * scale).roundToInt(),
-                    )
-                }
-            }
-        val pixels = IntArray(bitmap.width * bitmap.height)
-        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        return decodeQrPixels(bitmap.width, bitmap.height, pixels)
+        val bitmap = contentResolver.readQrImage(uri, MAX_GALLERY_DIMENSION)
+        val width = bitmap.width
+        val height = bitmap.height
+        val pixels = try {
+            IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
+        } finally {
+            bitmap.recycle()
+        }
+        return decodeQrPixels(width, height, pixels)
     }
 
     companion object {
         const val EXTRA_RESULT = "qr_result"
+        private const val MANUAL_ENTRY_OPEN = "manual_entry_open"
+        private const val GALLERY_IMAGE = "gallery_image"
         private const val MAX_GALLERY_DIMENSION = 2048
     }
 }
+
+private fun Context.hasCameraPermission(): Boolean =
+    ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
 @Composable
 private fun ScannerScreen(
     cameraGranted: Boolean,
     galleryError: String?,
+    scannerActive: () -> Boolean,
     onRequestCamera: () -> Unit,
     onPickImage: () -> Unit,
+    onEnterManually: () -> Unit,
     onResult: (String) -> Unit,
     onClose: () -> Unit,
 ) {
-    var manualVisible by remember { mutableStateOf(false) }
-    var cameraError by remember { mutableStateOf(false) }
-
     if (cameraGranted) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            CameraPreview(
-                onResult = onResult,
-                onError = { cameraError = true },
-            )
+        var cameraError by remember { mutableStateOf(false) }
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            if (scannerActive()) {
+                CameraPreview(
+                    scannerActive = scannerActive,
+                    onResult = onResult,
+                    onErrorChanged = { cameraError = it },
+                )
+            }
             Box(
                 modifier =
                     Modifier.align(Alignment.Center)
@@ -223,7 +301,7 @@ private fun ScannerScreen(
                         Text(stringResource(R.string.scan_from_gallery), color = Color.White)
                     }
                     OutlinedButton(
-                        onClick = { manualVisible = true },
+                        onClick = onEnterManually,
                         border = BorderStroke(1.dp, Color.White),
                         shape = RoundedCornerShape(16.dp),
                     ) {
@@ -299,7 +377,7 @@ private fun ScannerScreen(
                         Text(stringResource(R.string.scan_from_gallery))
                     }
                     OutlinedButton(
-                        onClick = { manualVisible = true },
+                        onClick = onEnterManually,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(18.dp),
                     ) {
@@ -315,13 +393,6 @@ private fun ScannerScreen(
             }
         }
     }
-
-    if (manualVisible) {
-        ManualEntryDialog(
-            onDismiss = { manualVisible = false },
-            onResult = onResult,
-        )
-    }
 }
 
 @Composable
@@ -329,7 +400,7 @@ private fun ManualEntryDialog(
     onDismiss: () -> Unit,
     onResult: (String) -> Unit,
 ) {
-    var value by remember { mutableStateOf("") }
+    var value by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.enter_content_manually)) },
@@ -356,52 +427,51 @@ private fun ManualEntryDialog(
 
 @Composable
 private fun CameraPreview(
+    scannerActive: () -> Boolean,
     onResult: (String) -> Unit,
-    onError: () -> Unit,
+    onErrorChanged: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val executor = remember { Executors.newSingleThreadExecutor() }
-    var provider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            provider?.unbindAll()
-            executor.shutdownNow()
-        }
-    }
-
-    AndroidView(
-        factory = {
+    val previewView =
+        remember(context) {
             PreviewView(context).apply {
                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                 scaleType = PreviewView.ScaleType.FILL_CENTER
-                val providerFuture = ProcessCameraProvider.getInstance(context)
-                providerFuture.addListener(
-                    {
-                        runCatching {
-                            val cameraProvider = providerFuture.get().also { provider = it }
-                            val preview = Preview.Builder().build().also { it.surfaceProvider = surfaceProvider }
-                            val analysis =
-                                ImageAnalysis.Builder()
-                                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                    .build()
-                                    .also { it.setAnalyzer(executor, QrAnalyzer(onResult)) }
-                            cameraProvider.unbindAll()
-                            cameraProvider.bindToLifecycle(
-                                lifecycleOwner,
-                                CameraSelector.DEFAULT_BACK_CAMERA,
-                                preview,
-                                analysis,
-                            )
-                        }.onFailure { onError() }
-                    },
-                    ContextCompat.getMainExecutor(context),
-                )
             }
-        },
-        modifier = Modifier.fillMaxSize(),
-    )
+        }
+    AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+
+    LaunchedEffect(previewView, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // Resume can precede recomposition after a permission change in Settings.
+            if (!scannerActive() || !context.hasCameraPermission()) return@repeatOnLifecycle
+            onErrorChanged(false)
+            try {
+                val provider = ProcessCameraProvider.awaitInstance(context)
+                if (!scannerActive() || !context.hasCameraPermission()) return@repeatOnLifecycle
+                val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
+                val analysis =
+                    ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                val executor = Executors.newSingleThreadExecutor()
+                try {
+                    analysis.setAnalyzer(executor, QrAnalyzer { raw -> launch { onResult(raw) } })
+                    provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                    awaitCancellation()
+                } finally {
+                    analysis.clearAnalyzer()
+                    provider.unbind(preview, analysis)
+                    executor.shutdown()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                onErrorChanged(true)
+            }
+        }
+    }
 }
 
 private class QrAnalyzer(private val onResult: (String) -> Unit) : ImageAnalysis.Analyzer {

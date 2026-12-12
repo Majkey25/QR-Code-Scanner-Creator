@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.11 - 2026-12-12
+
+- Preserve hidden network and WPA3 settings when passing scanned Wi-Fi codes to Android.
+- Pause camera scanning during manual entry and image selection. Check camera access again on return.
+- Keep drafts and pending contact and logo selections when the screen rotates.
+- Generate QR codes and load contacts and logos in the background. Ignore repeated taps while generating or sharing.
+- Keep rectangular logos in proportion in previews and shared PNGs.
+
 ## 1.1.10 - 2026-10-24
 
 - Remove external coffee contributions from the Google Play edition while keeping them in GitHub APKs.

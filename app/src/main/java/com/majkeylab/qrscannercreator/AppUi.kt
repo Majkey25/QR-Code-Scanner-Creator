@@ -52,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,19 +83,14 @@ fun QrApp(
     scanError: String?,
     actionNotice: String?,
     actionError: String?,
-    pickedPhone: PickedPhone?,
-    pickedLogo: Bitmap?,
     onScan: () -> Unit,
     onPerformAction: (ScanResult) -> Unit,
     onCopy: (String) -> Unit,
     onShareText: (String) -> Unit,
-    onPickPhone: () -> Unit,
-    onPickLogo: () -> Unit,
-    onClearLogo: () -> Unit,
-    onShareImage: suspend (QrImage) -> Unit,
+    onShareImage: suspend (Bitmap) -> Unit,
 ) {
     QrTheme {
-        var tab by remember { mutableStateOf(AppTab.SCAN) }
+        var tab by retain { mutableStateOf(AppTab.SCAN) }
         var menuExpanded by remember { mutableStateOf(false) }
         var aboutVisible by remember { mutableStateOf(false) }
 
@@ -123,11 +119,6 @@ fun QrApp(
                 AppTab.CREATE ->
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                         CreatorScreen(
-                            pickedPhone = pickedPhone,
-                            pickedLogo = pickedLogo,
-                            onPickPhone = onPickPhone,
-                            onPickLogo = onPickLogo,
-                            onClearLogo = onClearLogo,
                             onShareImage = onShareImage,
                             contentPadding = contentPadding,
                             modifier = Modifier.fillMaxHeight().widthIn(max = 680.dp).fillMaxWidth(),

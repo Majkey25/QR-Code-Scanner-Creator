@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.util.Size
 import androidx.core.content.FileProvider
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
@@ -29,7 +30,7 @@ data class QrImage(
 
     fun withLogo(logo: Bitmap): QrImage {
         val output = pixels.copyOf()
-        val logoSize = (size * 0.18f).toInt()
+        val target = Size(logo.width, logo.height).withLongestEdge((size * 0.18f).toInt())
         val clearSize = (size * 0.23f).toInt()
         val clearStart = (size - clearSize) / 2
         for (y in 0 until clearSize) {
@@ -40,15 +41,16 @@ data class QrImage(
             }
         }
 
-        val scaled = Bitmap.createScaledBitmap(logo, logoSize, logoSize, true)
-        val logoPixels = IntArray(logoSize * logoSize)
-        scaled.getPixels(logoPixels, 0, logoSize, 0, 0, logoSize, logoSize)
-        val logoStart = (size - logoSize) / 2
+        val scaled = Bitmap.createScaledBitmap(logo, target.width, target.height, true)
+        val logoPixels = IntArray(target.width * target.height)
+        scaled.getPixels(logoPixels, 0, target.width, 0, 0, target.width, target.height)
+        val left = (size - target.width) / 2
+        val top = (size - target.height) / 2
         logoPixels.forEachIndexed { index, color ->
             if (color ushr 24 >= 128) {
-                val x = index % logoSize
-                val y = index / logoSize
-                output[(logoStart + y) * size + logoStart + x] = color or 0xFF000000.toInt()
+                val x = left + index % target.width
+                val y = top + index / target.width
+                output[y * size + x] = color or 0xFF000000.toInt()
             }
         }
         return copy(pixels = output)
@@ -94,26 +96,21 @@ object QrRenderer {
         return QrImage(size, pixels, style.background)
     }
 
-    suspend fun share(context: Context, image: QrImage) {
-        val file = withContext(Dispatchers.IO) {
+    suspend fun share(context: Context, image: Bitmap) {
+        val uri = withContext(Dispatchers.IO) {
             shareMutex.withLock {
-                writeSharedQr(File(context.cacheDir, "shared")) { output ->
+                val file = writeSharedQr(File(context.cacheDir, "shared")) { output ->
                     ensureActive()
-                    val bitmap = image.toBitmap()
-                    try {
-                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
-                            "QR image could not be saved"
-                        }
-                    } finally {
-                        bitmap.recycle()
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                        "QR image could not be saved"
                     }
                     ensureActive()
                 }
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             }
         }
         withContext(Dispatchers.Main.immediate) {
             ensureActive()
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             val send =
                 Intent(Intent.ACTION_SEND).apply {
                     type = "image/png"

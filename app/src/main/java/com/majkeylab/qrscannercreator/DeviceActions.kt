@@ -50,14 +50,17 @@ object DeviceActions {
 }
 
 private fun connectWifi(context: Context, wifi: ScanResult.Wifi): ActionOutcome {
-    if (wifi.encryption in setOf(WifiEncryption.WEP, WifiEncryption.UNKNOWN)) {
-        if (wifi.password.isNotEmpty()) context.copy(wifi.password)
-        return context.launch(Intent(Settings.Panel.ACTION_WIFI)).let { ActionOutcome.WIFI_PASSWORD_COPIED }
+    val builder = WifiNetworkSuggestion.Builder()
+    when (wifi.encryption) {
+        WifiEncryption.OPEN -> Unit
+        WifiEncryption.WPA -> builder.setWpa2Passphrase(wifi.password)
+        WifiEncryption.WPA3 -> builder.setWpa3Passphrase(wifi.password)
+        WifiEncryption.WEP, WifiEncryption.UNKNOWN -> {
+            if (wifi.password.isNotEmpty()) context.copy(wifi.password)
+            return context.launch(Intent(Settings.Panel.ACTION_WIFI)).let { ActionOutcome.WIFI_PASSWORD_COPIED }
+        }
     }
-
-    val builder = WifiNetworkSuggestion.Builder().setSsid(wifi.ssid)
-    if (wifi.encryption == WifiEncryption.WPA) builder.setWpa2Passphrase(wifi.password)
-    val suggestion = builder.build()
+    val suggestion = builder.setSsid(wifi.ssid).setIsHiddenSsid(wifi.hidden).build()
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         return context.launch(

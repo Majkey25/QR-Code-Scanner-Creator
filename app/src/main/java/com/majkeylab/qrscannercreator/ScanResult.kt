@@ -21,6 +21,7 @@ enum class ScanAction {
 enum class WifiEncryption {
     OPEN,
     WPA,
+    WPA3,
     WEP,
     UNKNOWN,
 }
@@ -39,6 +40,7 @@ sealed interface ScanResult {
         val password: String,
         val encryption: WifiEncryption,
         override val raw: String = ssid,
+        val hidden: Boolean = false,
     ) : ScanResult {
         override val action: ScanAction = ScanAction.CONNECT_WIFI
     }
@@ -134,11 +136,12 @@ private fun parseWifi(raw: String): ScanResult.Wifi? {
     val encryption =
         when (fields["T"]?.uppercase()) {
             null, "", "NOPASS" -> WifiEncryption.OPEN
-            "WPA", "WPA2", "WPA3", "SAE" -> WifiEncryption.WPA
+            "WPA", "WPA2" -> WifiEncryption.WPA
+            "WPA3", "SAE" -> WifiEncryption.WPA3
             "WEP" -> WifiEncryption.WEP
             else -> WifiEncryption.UNKNOWN
         }
-    return ScanResult.Wifi(ssid, fields["P"].orEmpty(), encryption, raw)
+    return ScanResult.Wifi(ssid, fields["P"].orEmpty(), encryption, raw, hidden = fields["H"].toBoolean())
 }
 
 private fun parseContact(raw: String): ScanResult.Contact? {
