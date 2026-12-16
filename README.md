@@ -17,6 +17,21 @@ An Android QR scanner and creator. Scan with CameraX or from the gallery, act on
 - Shows restrained ads with consent controls; monthly or lifetime QR Premium removes every ad through Google Play.
 - Includes English and Czech UI.
 
+## From a code to an action
+
+Scan a website code, inspect the decoded address, then choose whether to open it. Selecting an existing picture skips the camera step.
+
+```mermaid
+flowchart TD
+    Cam["CameraX frame"] --> Decode["Decode QR content"]
+    Photo["Selected image"] --> Decode
+    Decode --> Result["Show the result"]
+    Result -->|Review only| Stay["Stay in the scanner"]
+    Result -->|Choose an action| App["Hand off to Android"]
+```
+
+For a gallery image that fails to scan, start with [QrImageDecoder](app/src/main/java/com/majkeylab/qrscannercreator/QrImageDecoder.kt). If the text is readable but the expected action is missing, compare [ScanResult](app/src/main/java/com/majkeylab/qrscannercreator/ScanResult.kt) and [DeviceActions](app/src/main/java/com/majkeylab/qrscannercreator/DeviceActions.kt).
+
 ## Install
 
 Download the signed APK from [GitHub Releases](https://github.com/Majkey25/QR-Code-Scanner-Creator/releases/latest). Android may ask you to allow installs from your browser or file manager.
