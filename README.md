@@ -3,7 +3,7 @@
 [![Android CI](https://github.com/Majkey25/QR-Code-Scanner-Creator/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Majkey25/QR-Code-Scanner-Creator/actions/workflows/android-ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/Majkey25/QR-Code-Scanner-Creator)](https://github.com/Majkey25/QR-Code-Scanner-Creator/releases/latest)
 [![Android 10+](https://img.shields.io/badge/Android-10%2B-0B57F0)](https://developer.android.com/about/versions/10)
-[![License](https://img.shields.io/badge/license-source--visible-lightgrey)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
 An Android QR scanner and creator. Scan with CameraX or from the gallery, act on QR content, create styled codes, and share PNG files. Processing runs locally; chosen Android or sharing actions pass content to the receiving app.
 
@@ -64,4 +64,4 @@ Scanning and creation run locally. Camera frames, selected images, and QR conten
 
 Coffee contributions do not remove ads or activate Premium. For private support, email [majkeylab@gmail.com](mailto:majkeylab@gmail.com).
 
-Copyright © 2026 Majkey25.
+Copyright © 2026 Majkey25. The original source is available under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md).
