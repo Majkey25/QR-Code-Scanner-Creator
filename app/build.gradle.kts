@@ -13,8 +13,8 @@ android {
         applicationId = "com.majkeylab.qrscannercreator"
         minSdk = 29
         targetSdk = 37
-        versionCode = 14
-        versionName = "1.1.11"
+        versionCode = 15
+        versionName = "1.1.12"
         buildConfigField("boolean", "ENABLE_DONATIONS", "false")
     }
 

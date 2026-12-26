@@ -1,0 +1,1 @@
+Skener rychleji zpracovává snímky z fotoaparátu. Skenování dál probíhá přímo v zařízení.
