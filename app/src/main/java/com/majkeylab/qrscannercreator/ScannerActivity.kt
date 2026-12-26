@@ -518,20 +518,8 @@ private class QrAnalyzer(private val onResult: (String) -> Unit) : ImageAnalysis
 
     private fun ImageProxy.copyLuminance(): ByteArray? {
         val plane = planes.firstOrNull() ?: return null
-        val imageWidth = this.width
-        val imageHeight = this.height
-        val required = imageWidth * imageHeight
-        if (luminance.size != required) luminance = ByteArray(required)
-        val buffer = plane.buffer
-        for (row in 0 until imageHeight) {
-            val rowStart = row * plane.rowStride
-            for (column in 0 until imageWidth) {
-                val sourceIndex = rowStart + column * plane.pixelStride
-                if (sourceIndex >= buffer.limit()) return null
-                luminance[row * imageWidth + column] = buffer[sourceIndex]
-            }
-        }
-        return luminance
+        return copyLuminancePlane(plane.buffer, width, height, plane.rowStride, plane.pixelStride, luminance)
+            ?.also { luminance = it }
     }
 }
 

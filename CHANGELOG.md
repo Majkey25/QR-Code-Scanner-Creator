@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.12 - 2026-12-26
+
+- Copy camera brightness data in bulk before scanning. Keep the existing QR decoder and handle row padding and interleaved pixels.
+- Reject incomplete camera frames before copying any pixels into the reusable buffer.
+
 ## 1.1.11 - 2026-12-12
 
 - Preserve hidden network and WPA3 settings when passing scanned Wi-Fi codes to Android.
