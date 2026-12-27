@@ -8,7 +8,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 
-// Standalone platform instrumentation. The app has no AndroidX device test dependencies.
+// Run with -PpreviewSmoke=true. This test uses platform instrumentation without extra dependencies.
 class PreviewSmoke : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)

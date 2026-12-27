@@ -261,7 +261,12 @@ fun CreatorScreen(
                 }
             }
         }
-        item { MonetizationBanner() }
+        item {
+            Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
+                androidx.compose.material3.HorizontalDivider(Modifier.padding(bottom = 16.dp))
+                MonetizationBanner()
+            }
+        }
     }
 }
 

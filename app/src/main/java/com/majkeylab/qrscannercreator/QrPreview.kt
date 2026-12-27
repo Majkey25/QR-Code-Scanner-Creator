@@ -256,6 +256,19 @@ private fun QrPreviewDialog(
         val background = if (expanded) Color.White else MaterialTheme.colorScheme.surface
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         if (window != null) {
+            if (expanded) {
+                DisposableEffect(window) {
+                    val keepOn = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    val alreadyOn = window.attributes.flags and keepOn != 0
+                    val brightness = window.attributes.screenBrightness
+                    window.addFlags(keepOn)
+                    window.attributes = window.attributes.apply { screenBrightness = 1f }
+                    onDispose {
+                        if (!alreadyOn) window.clearFlags(keepOn)
+                        window.attributes = window.attributes.apply { screenBrightness = brightness }
+                    }
+                }
+            }
             SideEffect {
                 val bars = WindowCompat.getInsetsController(window, window.decorView)
                 val lightBackground = background.luminance() > 0.5f

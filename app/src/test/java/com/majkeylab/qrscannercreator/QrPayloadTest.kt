@@ -26,6 +26,14 @@ class QrPayloadTest {
     }
 
     @Test
+    fun emailKeepsIndentationTrailingLineBreaksAndLiteralSeparators() {
+        val subject = " Agenda: 12, 14; 15 "
+        val body = "\n    Meet at 9:30; path C:\\new\\folder\n\n"
+        val payload = QrDraft.Email(" name@example.org ", subject, body).payload().getOrThrow()
+        assertEquals(ScanResult.Email("name@example.org", subject, body, payload), parseScanResult(payload))
+    }
+
+    @Test
     fun smsBodyIsLiteralForBothReaders() {
         val number = "+420123456789"
         for (body in listOf("Hi, 5:30", "  Hi, 5:30; C:\\new\\folder\nČau? + %20  ", "  ", "")) {

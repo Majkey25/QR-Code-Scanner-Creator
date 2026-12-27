@@ -137,9 +137,10 @@ internal fun safeWebUrl(value: String, allowBareHost: Boolean = false): String? 
         if (!allowBareHost) return null
         // A bare host may have a port. Never turn a different scheme into user info or a port.
         val authority = input.substringBefore('/').substringBefore('?').substringBefore('#')
+        if ('@' in authority) return null
         if (':' in authority && !authority.startsWith('[')) {
             val host = authority.substringBefore(':')
-            if ('@' in authority || ('.' !in host && !host.equals("localhost", ignoreCase = true))) return null
+            if ('.' !in host && !host.equals("localhost", ignoreCase = true)) return null
         }
         "https://$input"
     }

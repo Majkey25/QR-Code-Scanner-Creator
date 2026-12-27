@@ -86,7 +86,7 @@ sealed interface QrDraft {
                 if (at !in 1..<recipient.lastIndex || at != recipient.indexOf('@') || recipient.any(Char::isWhitespace)) {
                     throw QrInputError(R.string.invalid_email)
                 }
-                "MATMSG:TO:${recipient.escapeField()};SUB:${subject.trim().escapeField()};BODY:${body.trim().escapeField()};;"
+                "MATMSG:TO:${recipient.escapeField()};SUB:${subject.escapeField()};BODY:${body.escapeField()};;"
             }
     }
 

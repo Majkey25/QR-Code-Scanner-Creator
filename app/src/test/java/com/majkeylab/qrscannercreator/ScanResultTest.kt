@@ -74,7 +74,7 @@ class ScanResultTest {
             val error = QrDraft.Website(value).payload().exceptionOrNull() as QrInputError
             assertEquals(value, R.string.invalid_website, error.messageId)
         }
-        for (value in listOf("mailto:person@example.org", "tel:123", "ftp://example.com", "HTTPS:example.com")) {
+        for (value in listOf("name@example.org", "mailto:person@example.org", "tel:123", "ftp://example.com", "HTTPS:example.com")) {
             assertTrue(value, QrDraft.Website(value).payload().isFailure)
         }
         for (host in listOf("xn--bcher-kva.example", "127.0.0.1", "[::1]")) {

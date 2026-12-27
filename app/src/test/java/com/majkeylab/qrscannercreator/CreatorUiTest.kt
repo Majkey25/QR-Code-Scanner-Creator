@@ -126,11 +126,11 @@ class CreatorUiTest {
         launchCreator().use { controller ->
             val address = "accounts.example.org.".repeat(25) + "@example.com/menu?id=42"
             node(R.string.type_website).performClick()
-            node(R.string.website).performTextInput(address)
+            node(R.string.website).performTextInput("https://$address")
             node(R.string.generate_qr).performScrollTo().performClick()
             waitForGeneration()
             assertFalse(compose.onNodeWithText("example.com").assertIsDisplayed().isTruncated())
-            val url = compose.onNodeWithText("https://$address")
+            val url = compose.onNode(hasText("https://$address") and hasAnyAncestor(isDialog()))
             assertTrue(url.isTruncated())
             node(R.string.show_more).performScrollTo().performClick()
             assertFalse(url.isTruncated())
