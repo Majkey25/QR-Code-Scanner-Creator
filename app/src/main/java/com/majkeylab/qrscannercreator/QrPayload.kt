@@ -1,6 +1,7 @@
 package com.majkeylab.qrscannercreator
 
 import androidx.annotation.StringRes
+import java.net.IDN
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -83,7 +84,10 @@ sealed interface QrDraft {
             buildPayload {
                 val recipient = address.required(R.string.invalid_email)
                 val at = recipient.lastIndexOf('@')
-                if (at !in 1..<recipient.lastIndex || at != recipient.indexOf('@') || recipient.any(Char::isWhitespace)) {
+                if (at !in 1..<recipient.lastIndex || at != recipient.indexOf('@') ||
+                    recipient.any { it.isWhitespace() || it.isISOControl() } ||
+                    !validEmailDomain(recipient.substring(at + 1))
+                ) {
                     throw QrInputError(R.string.invalid_email)
                 }
                 "MATMSG:TO:${recipient.escapeField()};SUB:${subject.escapeField()};BODY:${body.escapeField()};;"
@@ -190,6 +194,16 @@ private const val MIN_QR_CONTRAST = 3.0
 private inline fun <T> buildPayload(block: () -> T): Result<T> = runCatching(block)
 
 internal class QrInputError(@StringRes val messageId: Int) : IllegalArgumentException()
+
+// Check label syntax without changing the address encoded in the QR code.
+private fun validEmailDomain(domain: String): Boolean {
+    val ascii = try {
+        IDN.toASCII(domain, IDN.USE_STD3_ASCII_RULES)
+    } catch (_: IllegalArgumentException) {
+        return false
+    }
+    return ascii.length in 1..253 && ascii.split('.').all { it.length in 1..63 }
+}
 
 private fun String.required(@StringRes error: Int): String =
     trim().takeIf(String::isNotEmpty) ?: throw QrInputError(error)

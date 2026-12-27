@@ -26,6 +26,16 @@ class QrPayloadTest {
     }
 
     @Test
+    fun emailRejectsEmptyOrMalformedLabelsAndKeepsUnicodeDomains() {
+        for (domain in listOf(".", ".org", "a..org", "example.", "-a.org", "a-.org", "a/b.org", "a".repeat(64))) {
+            val error = QrDraft.Email("qa@$domain").payload().exceptionOrNull() as QrInputError
+            assertEquals(R.string.invalid_email, error.messageId)
+        }
+        val payload = QrDraft.Email("qa@příklad.cz").payload().getOrThrow()
+        assertEquals("qa@příklad.cz", (parseScanResult(payload) as ScanResult.Email).address)
+    }
+
+    @Test
     fun emailKeepsIndentationTrailingLineBreaksAndLiteralSeparators() {
         val subject = " Agenda: 12, 14; 15 "
         val body = "\n    Meet at 9:30; path C:\\new\\folder\n\n"

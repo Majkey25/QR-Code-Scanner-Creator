@@ -478,7 +478,11 @@ internal fun ScanResult.summary(includeTitle: Boolean = true): String {
         }
         is ScanResult.Contact -> lines(name, phone, email, organization)
         is ScanResult.Phone -> lines(number)
-        is ScanResult.Email -> lines(address, subject, body)
+        is ScanResult.Email -> lines(
+            address,
+            if (subject.isEmpty()) "" else "${stringResource(R.string.email_subject)}: $subject",
+            if (body.isEmpty()) "" else "${stringResource(R.string.message)}: $body",
+        )
         is ScanResult.Sms -> lines(number, message)
         is ScanResult.Geo -> lines("$latitude, $longitude")
         is ScanResult.Event -> {
