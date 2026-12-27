@@ -107,6 +107,30 @@ class QrPayloadTest {
     }
 
     @Test
+    fun contactFieldsAreOptionalButShareTheStandaloneChecks() {
+        assertTrue(QrDraft.Contact("Example").payload().isSuccess)
+        for (invalid in listOf("broken..mail@example.com", "qa@.org", "not an address")) {
+            val error = QrDraft.Contact("Example", email = invalid).payload().exceptionOrNull() as QrInputError
+            assertEquals(R.string.invalid_email, error.messageId)
+        }
+        val payload = QrDraft.Contact("Example", email = " qa@příklad.cz ").payload().getOrThrow()
+        assertEquals("qa@příklad.cz", (parseWithZxing(payload) as AddressBookParsedResult).emails.single())
+    }
+
+    @Test
+    fun dialStringsKeepFormattingButRejectWordsAndMultiplePrefixes() {
+        for (invalid in listOf("call me", "++44 123", "12+34", "123\n456", "123?message=hi")) {
+            assertTrue(QrDraft.Phone(invalid).payload().isFailure)
+            assertTrue(QrDraft.Contact("Example", phone = invalid).payload().isFailure)
+        }
+        for (number in listOf("+420 123 456 789", "+1 (555) 123-4567", "123,45", "*123#")) {
+            val code = QrDraft.Phone(" $number ").payload().getOrThrow()
+            assertEquals("tel:$number", code)
+            assertEquals(ScanResult.Phone(number, code), parseScanResult(code))
+        }
+    }
+
+    @Test
     fun contactCreatesVcardWithEscapedFields() {
         val payload =
             QrDraft.Contact(

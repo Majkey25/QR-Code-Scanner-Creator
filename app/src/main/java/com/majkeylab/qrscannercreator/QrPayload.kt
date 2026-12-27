@@ -68,8 +68,8 @@ sealed interface QrDraft {
                 val displayName = name.required(R.string.enter_name).escapeVcard()
                 val lines = mutableListOf("BEGIN:VCARD", "VERSION:3.0", "N:$displayName;;;;", "FN:$displayName")
                 if (organization.isNotBlank()) lines += "ORG:${organization.trim().escapeVcard()}"
-                if (phone.isNotBlank()) lines += "TEL:${phone.trim().escapeVcard()}"
-                if (email.isNotBlank()) lines += "EMAIL:${email.trim().escapeVcard()}"
+                if (phone.isNotBlank()) lines += "TEL:${phone.dialString().escapeVcard()}"
+                if (email.isNotBlank()) lines += "EMAIL:${email.validatedAddress().escapeVcard()}"
                 lines += "END:VCARD"
                 lines.joinToString("\r\n", postfix = "\r\n")
             }
@@ -82,21 +82,13 @@ sealed interface QrDraft {
     ) : QrDraft {
         override fun payload(): Result<String> =
             buildPayload {
-                val recipient = address.required(R.string.invalid_email)
-                val at = recipient.lastIndexOf('@')
-                if (at !in 1..<recipient.lastIndex || at != recipient.indexOf('@') ||
-                    recipient.any { it.isWhitespace() || it.isISOControl() } ||
-                    !validEmailName(recipient.substring(0, at)) ||
-                    !validEmailDomain(recipient.substring(at + 1))
-                ) {
-                    throw QrInputError(R.string.invalid_email)
-                }
+                val recipient = address.validatedAddress()
                 "MATMSG:TO:${recipient.escapeField()};SUB:${subject.escapeField()};BODY:${body.escapeField()};;"
             }
     }
 
     data class Phone(val number: String) : QrDraft {
-        override fun payload(): Result<String> = buildPayload { "tel:${number.required(R.string.enter_phone)}" }
+        override fun payload(): Result<String> = buildPayload { "tel:${number.dialString()}" }
     }
 
     data class Sms(
@@ -195,6 +187,27 @@ private const val MIN_QR_CONTRAST = 3.0
 private inline fun <T> buildPayload(block: () -> T): Result<T> = runCatching(block)
 
 internal class QrInputError(@StringRes val messageId: Int) : IllegalArgumentException()
+
+private fun String.validatedAddress(): String {
+    val recipient = required(R.string.invalid_email)
+    val at = recipient.lastIndexOf('@')
+    if (at !in 1..<recipient.lastIndex || at != recipient.indexOf('@') ||
+        recipient.any { it.isWhitespace() || it.isISOControl() } ||
+        !validEmailName(recipient.substring(0, at)) ||
+        !validEmailDomain(recipient.substring(at + 1))
+    ) {
+        throw QrInputError(R.string.invalid_email)
+    }
+    return recipient
+}
+
+private fun String.dialString(): String {
+    val number = required(R.string.enter_phone)
+    if (number.none { it in '0'..'9' } || number.removePrefix("+").any { it !in '0'..'9' && it !in " .-()*#,;" }) {
+        throw QrInputError(R.string.enter_phone)
+    }
+    return number
+}
 
 // Check label syntax without changing the address encoded in the QR code.
 private fun validEmailName(name: String): Boolean {
