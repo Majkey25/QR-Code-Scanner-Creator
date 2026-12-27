@@ -22,11 +22,18 @@ class PreviewSmoke : Instrumentation() {
             try {
                 tap(R.string.create)
                 tap(R.string.type_website)
-                val input = awaitNode("website field") { it.isEditable }
+                awaitNode("website label") { it.text?.toString() == targetContext.getString(R.string.website) }
+                waitForIdleSync()
+                val input = awaitNode("website field") {
+                    it.isEditable && it.isEnabled &&
+                        it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
+                }
                 val args = Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "example.com/menu")
                 }
-                check(input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
+                check(input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                    "Could not enter the address in the website field"
+                }
                 awaitNode("website value") { it.isEditable && it.text?.contains("example.com/menu") == true }
                 tap(R.string.generate_qr)
                 awaitNode("generated image") { it.contentDescription?.toString() == targetContext.getString(R.string.qr_preview) }
