@@ -1,5 +1,11 @@
 package com.majkeylab.qrscannercreator
 
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.Result
+import com.google.zxing.client.result.AddressBookParsedResult
+import com.google.zxing.client.result.ResultParser
+import com.google.zxing.client.result.SMSParsedResult
+import com.google.zxing.client.result.TextParsedResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,9 +17,50 @@ class QrPayloadTest {
     }
 
     @Test
+    fun textPreservesWhitespaceAndPunctuationForBothReaders() {
+        val text = " \n  Hi, 5:30; C:\\new\\folder  \t"
+        val payload = QrDraft.Text(text).payload().getOrThrow()
+        assertEquals(text, payload)
+        assertEquals(text, (parseWithZxing(payload) as TextParsedResult).text)
+        assertEquals(ScanResult.Text(text), parseScanResult(payload))
+    }
+
+    @Test
+    fun smsBodyIsLiteralForBothReaders() {
+        val number = "+420123456789"
+        for (body in listOf("Hi, 5:30", "  Hi, 5:30; C:\\new\\folder\nČau? + %20  ", "  ", "")) {
+            val payload = QrDraft.Sms(" $number ", body).payload().getOrThrow()
+            assertEquals("SMSTO:$number:$body", payload)
+            val sms = parseWithZxing(payload) as SMSParsedResult
+            assertEquals(number, sms.numbers.single())
+            assertEquals(body, sms.body)
+            assertEquals(ScanResult.Sms(number, body, payload), parseScanResult(payload))
+        }
+    }
+
+    @Test
+    fun smsCannotMovePartOfTheRecipientIntoTheMessage() {
+        for (number in listOf(" ", "123:456", "123?body=other", "123\n456")) {
+            assertTrue(QrDraft.Sms(number, "Hi").payload().isFailure)
+        }
+        assertEquals("SMSTO:+1 (555) 123-4567:Hi", QrDraft.Sms("+1 (555) 123-4567", "Hi").payload().getOrThrow())
+    }
+
+    @Test
     fun websiteAddsHttpsAndRejectsUnsafeSchemes() {
         assertEquals("https://example.com/path", QrDraft.Website("example.com/path").payload().getOrThrow())
         assertTrue(QrDraft.Website("javascript:alert(1)").payload().isFailure)
+        val error = QrDraft.Website("not a url").payload().exceptionOrNull() as QrInputError
+        assertEquals(R.string.invalid_website, error.messageId)
+    }
+
+    @Test
+    fun networkNameIsPreservedExactlyAndOpenNetworksOmitPreviousPasswords() {
+        val draft = QrDraft.Wifi(" Lab ", "previous", WifiSecurity.OPEN, hidden = true)
+        val result = parseScanResult(draft.payload().getOrThrow()) as ScanResult.Wifi
+        assertEquals(" Lab ", result.ssid)
+        assertEquals("", result.password)
+        assertTrue(result.hidden)
     }
 
     @Test
@@ -40,14 +87,27 @@ class QrPayloadTest {
             ).payload().getOrThrow()
 
         assertEquals(
-            "BEGIN:VCARD\nVERSION:3.0\nFN:Doe\\; Jane\nORG:ACME\\, s.r.o.\nTEL:+420123456789\nEMAIL:jane@example.com\nEND:VCARD",
+            "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Doe\\; Jane;;;;\r\nFN:Doe\\; Jane\r\n" +
+                "ORG:ACME\\, s.r.o.\r\nTEL:+420123456789\r\nEMAIL:jane@example.com\r\nEND:VCARD\r\n",
             payload,
         )
+        val contact = parseWithZxing(payload) as AddressBookParsedResult
+        assertEquals("Doe; Jane", contact.names.single())
+        assertEquals("+420123456789", contact.phoneNumbers.single())
+        assertEquals("jane@example.com", contact.emails.single())
+        assertEquals(
+            ScanResult.Contact("Doe; Jane", "+420123456789", "jane@example.com", "ACME, s.r.o.", payload),
+            parseScanResult(payload),
+        )
     }
+
+    private fun parseWithZxing(payload: String) =
+        ResultParser.parseResult(Result(payload, null, null, BarcodeFormat.QR_CODE))
 
     @Test
     fun locationValidatesCoordinateRange() {
         assertEquals("geo:50.087,14.421", QrDraft.Location("50.087", "14.421").payload().getOrThrow())
+        assertEquals("geo:50.087,-14.421", QrDraft.Location("50,087", "-14,421").payload().getOrThrow())
         assertTrue(QrDraft.Location("91", "14.421").payload().isFailure)
         assertTrue(QrDraft.Location("north", "east").payload().isFailure)
     }
@@ -77,6 +137,9 @@ class QrPayloadTest {
     fun styleRejectsInvalidColorsAndWeakContrast() {
         assertTrue(QrStyle(foreground = "blue").parse().isFailure)
         assertTrue(QrStyle(foreground = "#777777", background = "#888888").parse().isFailure)
+        val inverted = QrStyle(foreground = "#FFFFFF", finder = "#FFFFFF", background = "#000000")
+        val error = inverted.parse().exceptionOrNull() as QrInputError
+        assertEquals(R.string.invalid_qr_contrast, error.messageId)
         assertEquals(0xFF0B57F0.toInt(), QrStyle().parse().getOrThrow().foreground)
     }
 }

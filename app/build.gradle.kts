@@ -13,6 +13,7 @@ android {
         applicationId = "com.majkeylab.qrscannercreator"
         minSdk = 29
         targetSdk = 37
+        testInstrumentationRunner = "com.majkeylab.qrscannercreator.PreviewSmoke"
         versionCode = 15
         versionName = "1.1.12"
         buildConfigField("boolean", "ENABLE_DONATIONS", "false")

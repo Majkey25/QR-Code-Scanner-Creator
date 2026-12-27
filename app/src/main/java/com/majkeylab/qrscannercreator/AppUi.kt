@@ -2,90 +2,99 @@ package com.majkeylab.qrscannercreator
 
 import android.graphics.Bitmap
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.text.DateFormat
+import java.util.Date
 
 private enum class AppTab(@StringRes val label: Int, val icon: Int) {
     SCAN(R.string.scan, R.drawable.ic_qr_code),
     CREATE(R.string.create, R.drawable.ic_qr_add),
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QrApp(
     scanResult: ScanResult?,
-    scanError: String?,
+    clearedResult: ScanResult?,
     actionNotice: String?,
     actionError: String?,
     onScan: () -> Unit,
+    onClear: () -> Unit,
+    onUndoClear: () -> Unit,
+    onUndoExpired: () -> Unit,
     onPerformAction: (ScanResult) -> Unit,
-    onCopy: (String) -> Unit,
+    onCopy: (String, Boolean) -> Unit,
     onShareText: (String) -> Unit,
     onShareImage: suspend (Bitmap) -> Unit,
 ) {
@@ -94,112 +103,104 @@ fun QrApp(
         var menuExpanded by remember { mutableStateOf(false) }
         var aboutVisible by remember { mutableStateOf(false) }
 
-        Box(
-            modifier =
-                Modifier.fillMaxSize()
-                    .background(Brush.verticalGradient(tab.backgroundColors())),
-        ) {
-            val contentPadding = PaddingValues(top = 112.dp, bottom = 112.dp)
-            when (tab) {
-                AppTab.SCAN ->
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val showingResult = tab == AppTab.SCAN && scanResult != null
+        BackHandler(enabled = showingResult, onBack = onClear)
+
+        val snackbar = remember { SnackbarHostState() }
+        val clearedMessage = stringResource(R.string.result_cleared)
+        val undoLabel = stringResource(R.string.undo)
+        LaunchedEffect(clearedResult) {
+            if (clearedResult == null) return@LaunchedEffect
+            val choice = snackbar.showSnackbar(clearedMessage, undoLabel, duration = SnackbarDuration.Long)
+            if (choice == SnackbarResult.ActionPerformed) {
+                tab = AppTab.SCAN
+                onUndoClear()
+            } else {
+                onUndoExpired()
+            }
+        }
+        Surface(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier.safeDrawingPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                val keyboard = WindowInsets.isImeVisible
+                if (!keyboard) {
+                    Row(
+                        modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth()
+                            .padding(start = 20.dp, end = 8.dp).heightIn(min = 60.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val title = when {
+                            showingResult -> R.string.scan_result
+                            tab == AppTab.CREATE -> R.string.create_title
+                            else -> R.string.app_name
+                        }
+                        Text(
+                            stringResource(title),
+                            modifier = Modifier.weight(1f).semantics { heading() },
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        Box {
+                            IconButton(onClick = { menuExpanded = true }) {
+                                Icon(
+                                    painterResource(R.drawable.ic_more_vert),
+                                    contentDescription = stringResource(R.string.more_options),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.about)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        aboutVisible = true
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                val panel = Modifier.weight(1f).widthIn(max = 680.dp).fillMaxWidth()
+                when (tab) {
+                    AppTab.SCAN -> key(scanResult) {
                         ScanScreen(
                             result = scanResult,
-                            scanError = scanError,
                             actionNotice = actionNotice,
                             actionError = actionError,
                             onScan = onScan,
+                            onClear = onClear,
                             onPerformAction = onPerformAction,
                             onCopy = onCopy,
                             onShare = onShareText,
-                            contentPadding = contentPadding,
-                            modifier = Modifier.fillMaxHeight().widthIn(max = 680.dp).fillMaxWidth(),
-                        )
-                    }
-                AppTab.CREATE ->
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                        CreatorScreen(
                             onShareImage = onShareImage,
-                            contentPadding = contentPadding,
-                            modifier = Modifier.fillMaxHeight().widthIn(max = 680.dp).fillMaxWidth(),
+                            modifier = panel,
                         )
                     }
-            }
-
-            CenterAlignedTopAppBar(
-                modifier = Modifier.align(Alignment.TopCenter),
-                colors =
-                    TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                        scrolledContainerColor = Color.Transparent,
-                    ),
-                title = {
-                    Surface(
-                        color = Color.Transparent,
-                        shape = RoundedCornerShape(20.dp),
-                        border =
-                            BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant,
-                            ),
+                    AppTab.CREATE -> CreatorScreen(
+                        onShareImage = onShareImage,
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = panel,
+                    )
+                }
+                SnackbarHost(snackbar, Modifier.widthIn(max = 680.dp))
+                if (!keyboard) {
+                    NavigationBar(
+                        windowInsets = WindowInsets(0, 0, 0, 0),
+                        modifier = Modifier.widthIn(max = 680.dp),
                     ) {
-                        Text(
-                            stringResource(tab.label),
-                            modifier =
-                                Modifier.background(glassBrush(MaterialTheme.colorScheme.primary))
-                                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                },
-                actions = {
-                    Box {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Transparent,
-                            border =
-                                BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant,
-                                ),
-                        ) {
-                            Box(modifier = Modifier.background(glassBrush())) {
-                                IconButton(onClick = { menuExpanded = true }) {
-                                    Icon(
-                                        painterResource(R.drawable.ic_more_vert),
-                                        contentDescription = stringResource(R.string.more_options),
-                                    )
-                                }
-                            }
-                        }
-                        DropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.about)) },
-                                onClick = {
-                                    menuExpanded = false
-                                    aboutVisible = true
-                                },
+                        AppTab.entries.forEach { option ->
+                            NavigationBarItem(
+                                selected = tab == option,
+                                onClick = { tab = option },
+                                icon = { Icon(painterResource(option.icon), contentDescription = null) },
+                                label = { Text(stringResource(option.label)) },
                             )
                         }
                     }
-                },
-            )
-
-            Box(
-                modifier =
-                    Modifier.align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 24.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                GlassTabBar(selected = tab, onSelected = { tab = it })
+                }
             }
         }
 
@@ -208,124 +209,47 @@ fun QrApp(
 }
 
 @Composable
-private fun GlassTabBar(selected: AppTab, onSelected: (AppTab) -> Unit) {
-    Row(
-        modifier = Modifier.widthIn(max = 300.dp).fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        AppTab.entries.forEach { option ->
-            val active = selected == option
-            val accent = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-            Surface(
-                onClick = { onSelected(option) },
-                modifier =
-                    Modifier.weight(1f)
-                        .height(72.dp)
-                        .semantics {
-                            role = Role.Tab
-                            this.selected = active
-                        },
-                color =
-                    if (active) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
-                contentColor =
-                    if (active) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                shape = RoundedCornerShape(24.dp),
-                border =
-                    BorderStroke(
-                        1.dp,
-                        accent,
-                    ),
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        painterResource(option.icon),
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        stringResource(option.label),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun glassBrush(accent: Color = MaterialTheme.colorScheme.surfaceVariant): Brush =
-    Brush.verticalGradient(
-        listOf(
-            accent,
-            MaterialTheme.colorScheme.surface,
-        ),
-    )
-
-@Composable
-private fun AppTab.backgroundColors(): List<Color> {
-    val colors = MaterialTheme.colorScheme
-    return when (this) {
-        AppTab.SCAN -> listOf(colors.primaryContainer, colors.surface, colors.background)
-        AppTab.CREATE -> listOf(colors.secondaryContainer, colors.surface, colors.background)
-    }
-}
-
-@Composable
 private fun ScanScreen(
     result: ScanResult?,
-    scanError: String?,
     actionNotice: String?,
     actionError: String?,
     onScan: () -> Unit,
+    onClear: () -> Unit,
     onPerformAction: (ScanResult) -> Unit,
-    onCopy: (String) -> Unit,
+    onCopy: (String, Boolean) -> Unit,
     onShare: (String) -> Unit,
-    contentPadding: PaddingValues,
+    onShareImage: suspend (Bitmap) -> Unit,
     modifier: Modifier,
 ) {
-    LazyColumn(
-        modifier = modifier,
-        contentPadding =
-            PaddingValues(
-                start = 24.dp,
-                top = contentPadding.calculateTopPadding() + 28.dp,
-                end = 24.dp,
-                bottom = contentPadding.calculateBottomPadding() + 28.dp,
-            ),
+    Column(
+        modifier = modifier.verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item {
-            ScanHero(
-                onScan = onScan,
+        if (result == null) {
+            ScanHero(onScan)
+        } else {
+            ResultPanel(
+                result = result,
+                onPrimary = { onPerformAction(result) },
+                onCopy = onCopy,
+                onShare = { onShare(result.raw) },
+                onShareImage = onShareImage,
+                actionNotice = actionNotice,
+                actionError = actionError,
             )
-        }
-        scanError?.let { error -> item { StatusText(error, isError = true) } }
-        actionNotice?.let { notice -> item { StatusText(notice, isError = false) } }
-        actionError?.let { error -> item { StatusText(error, isError = true) } }
-        result?.let { scanned ->
-            item {
-                ResultPanel(
-                    result = scanned,
-                    onPrimary = { onPerformAction(scanned) },
-                    onCopy = { onCopy(scanned.raw) },
-                    onShare = { onShare(scanned.raw) },
-                )
+            HorizontalDivider()
+            OutlinedButton(
+                onClick = onScan,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            ) {
+                Icon(painterResource(R.drawable.ic_qr_code), contentDescription = null)
+                Spacer(Modifier.size(8.dp))
+                Text(stringResource(R.string.scan_again))
             }
-            item { MonetizationBanner() }
+            TextButton(onClick = onClear, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.clear_result))
+            }
+            MonetizationBanner()
         }
     }
 }
@@ -336,20 +260,6 @@ private fun ScanHero(onScan: () -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
-            modifier = Modifier.size(48.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painterResource(R.drawable.ic_qr_code),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-        }
         Text(
             stringResource(R.string.scan_title),
             style = MaterialTheme.typography.headlineMedium,
@@ -380,61 +290,129 @@ private fun ScanHero(onScan: () -> Unit) {
 private fun ResultPanel(
     result: ScanResult,
     onPrimary: () -> Unit,
-    onCopy: () -> Unit,
+    onCopy: (String, Boolean) -> Unit,
     onShare: () -> Unit,
+    onShareImage: suspend (Bitmap) -> Unit,
+    actionNotice: String?,
+    actionError: String?,
 ) {
-    Surface(
-        shape = RoundedCornerShape(26.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        shadowElevation = 2.dp,
+    val presentation = rememberQrPresentation(R.string.back_to_result, onShareImage)
+    var confirmShare by remember { mutableStateOf(false) }
+    val hasPassword = result is ScanResult.Wifi && result.password.isNotEmpty()
+    val destination = when (result) {
+        is ScanResult.Web -> result.host
+        is ScanResult.Wifi -> result.ssid
+        else -> null
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Text(
+            result.title(),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        if (destination != null) {
+            Text(
+                destination,
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+        }
+        // Keep the full URL visible before the user decides whether to open it.
+        ExpandableText(result.summary(), collapsedLines = if (result is ScanResult.Web) Int.MAX_VALUE else 5)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = onPrimary,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         ) {
+            val manualWifi = result is ScanResult.Wifi &&
+                (result.encryption == WifiEncryption.WEP || result.encryption == WifiEncryption.UNKNOWN)
+            Text(stringResource(if (manualWifi) R.string.open_wifi_settings else result.action.label()))
+        }
+        if (result.action != ScanAction.COPY) {
+            val (label, value) = when (result) {
+                is ScanResult.Wifi -> R.string.copy_network to result.ssid
+                is ScanResult.Web -> R.string.copy_link to result.url
+                is ScanResult.Phone -> R.string.copy_number to result.number
+                is ScanResult.Email -> R.string.copy_email to result.address
+                is ScanResult.Sms -> R.string.copy_number to result.number
+                is ScanResult.Geo -> R.string.copy_coordinates to result.summary()
+                else -> R.string.copy_content to result.raw
+            }
+            OutlinedButton(onClick = { onCopy(value, false) }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(label))
+            }
+        }
+        if (result is ScanResult.Wifi && hasPassword) {
+            OutlinedButton(onClick = { onCopy(result.password, true) }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.copy_password))
+            }
+        }
+        actionNotice?.let { StatusText(it, isError = false) }
+        actionError?.let { StatusText(it, isError = true) }
+        if (hasPassword) {
             Text(
-                stringResource(R.string.scan_result),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                result.title(),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                result.summary(),
+                stringResource(R.string.wifi_code_notice),
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyLarge,
             )
-            Button(
-                onClick = onPrimary,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                Text(stringResource(result.action.label()))
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (result.action != ScanAction.COPY) {
-                    OutlinedButton(
-                        onClick = onCopy,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    ) {
-                        Text(stringResource(R.string.copy))
-                    }
-                }
-                OutlinedButton(
-                    onClick = onShare,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.share))
-                }
-            }
+        }
+        OutlinedButton(
+            onClick = { presentation.generate(QrDraft.Scanned(result.raw)) },
+            enabled = !presentation.busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) {
+            Icon(painterResource(R.drawable.ic_qr_code), contentDescription = null)
+            Spacer(Modifier.size(8.dp))
+            Text(stringResource(if (presentation.busy) R.string.preparing_qr else R.string.show_qr))
+        }
+        presentation.generationError?.let { StatusText(stringResource(it), isError = true) }
+        TextButton(
+            onClick = { if (hasPassword) confirmShare = true else onShare() },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.share_qr_content))
+        }
+    }
+    if (confirmShare) {
+        AlertDialog(
+            onDismissRequest = { confirmShare = false },
+            title = { Text(stringResource(R.string.share_wifi_title)) },
+            text = { Text(stringResource(R.string.share_wifi_warning)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmShare = false
+                        onShare()
+                    },
+                ) { Text(stringResource(R.string.share)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmShare = false }) { Text(stringResource(android.R.string.cancel)) }
+            },
+        )
+    }
+}
+
+@Composable
+internal fun ExpandableText(text: String, collapsedLines: Int, textAlign: TextAlign? = null) {
+    var expanded by remember(text) { mutableStateOf(false) }
+    var canExpand by remember(text) { mutableStateOf(false) }
+    Text(
+        text,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyLarge,
+        textAlign = textAlign,
+        maxLines = if (expanded) Int.MAX_VALUE else collapsedLines,
+        overflow = if (expanded) TextOverflow.Clip else TextOverflow.Ellipsis,
+        onTextLayout = { if (!expanded) canExpand = it.didOverflowHeight },
+    )
+    if (canExpand) {
+        TextButton(onClick = { expanded = !expanded }) {
+            Text(stringResource(if (expanded) R.string.show_less else R.string.show_more))
         }
     }
 }
@@ -442,6 +420,7 @@ private fun ResultPanel(
 @Composable
 private fun StatusText(text: String, isError: Boolean) {
     Surface(
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         shape = RoundedCornerShape(16.dp),
         color =
             if (isError) {
@@ -481,18 +460,35 @@ private fun ScanResult.title(): String =
     )
 
 @Composable
-private fun ScanResult.summary(): String =
-    when (this) {
+internal fun ScanResult.summary(includeTitle: Boolean = true): String {
+    fun lines(title: String, vararg details: String): String =
+        listOfNotNull(title.takeIf { includeTitle }, *details).filter(String::isNotEmpty).joinToString("\n")
+
+    return when (this) {
         is ScanResult.Web -> url
-        is ScanResult.Wifi -> ssid
-        is ScanResult.Contact -> listOf(name, phone, email, organization).filter(String::isNotBlank).joinToString("\n")
-        is ScanResult.Phone -> number
-        is ScanResult.Email -> listOf(address, subject, body).filter(String::isNotBlank).joinToString("\n")
-        is ScanResult.Sms -> listOf(number, message).filter(String::isNotBlank).joinToString("\n")
-        is ScanResult.Geo -> "$latitude, $longitude"
-        is ScanResult.Event -> listOf(title, location, description).filter(String::isNotBlank).joinToString("\n")
+        is ScanResult.Wifi -> {
+            val security = when (encryption) {
+                WifiEncryption.OPEN -> stringResource(R.string.open_network)
+                WifiEncryption.WPA -> stringResource(R.string.wpa_network)
+                WifiEncryption.WPA3 -> "WPA3"
+                WifiEncryption.WEP -> "WEP"
+                WifiEncryption.UNKNOWN -> stringResource(R.string.unknown_security)
+            }
+            if (hidden) "$security · ${stringResource(R.string.hidden_network)}" else security
+        }
+        is ScanResult.Contact -> lines(name, phone, email, organization)
+        is ScanResult.Phone -> lines(number)
+        is ScanResult.Email -> lines(address, subject, body)
+        is ScanResult.Sms -> lines(number, message)
+        is ScanResult.Geo -> lines("$latitude, $longitude")
+        is ScanResult.Event -> {
+            val format = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+            val interval = "${format.format(Date(startMillis))} – ${format.format(Date(endMillis))}"
+            lines(title, interval, location, description)
+        }
         is ScanResult.Text -> raw.ifBlank { stringResource(R.string.no_content) }
     }
+}
 
 @StringRes
 private fun ScanAction.label(): Int =
