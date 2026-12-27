@@ -119,15 +119,38 @@ class QrPayloadTest {
 
     @Test
     fun dialStringsKeepFormattingButRejectWordsAndMultiplePrefixes() {
-        for (invalid in listOf("call me", "++44 123", "12+34", "123\n456", "123?message=hi")) {
+        for (invalid in listOf("call me", "++44 123", "12+34", "123\n456", "123?message=hi", ",123", ";123", "+( ),123")) {
             assertTrue(QrDraft.Phone(invalid).payload().isFailure)
             assertTrue(QrDraft.Contact("Example", phone = invalid).payload().isFailure)
         }
-        for (number in listOf("+420 123 456 789", "+1 (555) 123-4567", "123,45", "*123#")) {
+        for (number in listOf("+420 123 456 789", "+1 (555) 123-4567", "123,45")) {
             val code = QrDraft.Phone(" $number ").payload().getOrThrow()
             assertEquals("tel:$number", code)
             assertEquals(ScanResult.Phone(number, code), parseScanResult(code))
         }
+    }
+
+    @Test
+    fun importedNumbersKeepTheirDestinationAcrossBothForms() {
+        for ((source, expected) in listOf(
+            "777/123 456" to "777 123 456",
+            "\u200e+420\u00a0123\u2011456\u200f" to "+420 123-456",
+            "\u061c+49\u202f30\u20071234" to "+49 30 1234",
+        )) {
+            val phone = QrDraft.Phone(source).payload().getOrThrow()
+            assertEquals(ScanResult.Phone(expected, phone), parseScanResult(phone))
+            val card = QrDraft.Contact("Example", phone = source).payload().getOrThrow()
+            assertEquals(expected, (parseWithZxing(card) as AddressBookParsedResult).phoneNumbers.single())
+        }
+    }
+
+    @Test
+    fun dialCodeKeepsTheHashOutOfTheUriFragment() {
+        val code = QrDraft.Phone("*123#").payload().getOrThrow()
+        assertEquals("tel:*123%23", code)
+        assertEquals("*123#", java.net.URI(code).schemeSpecificPart)
+        assertEquals(ScanResult.Phone("*123#", code), parseScanResult(code))
+        assertEquals(ScanResult.Phone("*123#", "tel:*123#"), parseScanResult("tel:*123#"))
     }
 
     @Test

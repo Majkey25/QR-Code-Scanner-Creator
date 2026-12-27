@@ -119,7 +119,7 @@ fun parseScanResult(raw: String): ScanResult {
         content.startsWith("MATMSG:", ignoreCase = true) -> parseMatmsg(content, raw)
         content.startsWith("mailto:", ignoreCase = true) -> parseMailto(content, raw)
         content.startsWith("tel:", ignoreCase = true) ->
-            content.substringAfter(':').takeIf(String::isNotBlank)?.let { ScanResult.Phone(it, raw) }
+            content.substringAfter(':').replace("%23", "#").takeIf(String::isNotBlank)?.let { ScanResult.Phone(it, raw) }
         content.startsWith("SMSTO:", ignoreCase = true) -> parseSms(raw, uri = false)
         content.startsWith("sms:", ignoreCase = true) -> parseSms(raw, uri = true)
         content.startsWith("geo:", ignoreCase = true) -> parseGeo(content, raw)

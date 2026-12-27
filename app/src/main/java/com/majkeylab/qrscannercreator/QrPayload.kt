@@ -88,7 +88,7 @@ sealed interface QrDraft {
     }
 
     data class Phone(val number: String) : QrDraft {
-        override fun payload(): Result<String> = buildPayload { "tel:${number.dialString()}" }
+        override fun payload(): Result<String> = buildPayload { "tel:${number.dialString().replace("#", "%23")}" }
     }
 
     data class Sms(
@@ -202,8 +202,21 @@ private fun String.validatedAddress(): String {
 }
 
 private fun String.dialString(): String {
-    val number = required(R.string.enter_phone)
-    if (number.none { it in '0'..'9' } || number.removePrefix("+").any { it !in '0'..'9' && it !in " .-()*#,;" }) {
+    // Address books can insert grouping separators and direction marks in copied numbers.
+    val number = buildString {
+        for (c in this@dialString) {
+            when (c) {
+                '\u200e', '\u200f', '\u061c' -> continue
+                '\u00a0', '\u202f', '\u2007', '/' -> append(' ')
+                '\u2010', '\u2011' -> append('-')
+                else -> append(c)
+            }
+        }
+    }.trim()
+    val destination = number.substringBefore(',').substringBefore(';')
+    if (destination.none { it in '0'..'9' } ||
+        number.removePrefix("+").any { it !in '0'..'9' && it !in " .-()*#,;" }
+    ) {
         throw QrInputError(R.string.enter_phone)
     }
     return number
