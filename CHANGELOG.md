@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0 - 2026-12-27
+
+- Choose a code type and check the decoded contents before sharing. The full-screen preview stays bright. Go back to edit the same draft without entering it again.
+
 ## 1.1.12 - 2026-12-26
 
 - Copy camera brightness data in bulk before scanning. Keep the existing QR decoder and handle row padding and interleaved pixels.
