@@ -1,6 +1,7 @@
 package com.majkeylab.qrscannercreator
 
-import java.net.URI
+import androidx.annotation.StringRes
+import java.net.IDN
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -19,19 +20,21 @@ sealed interface QrDraft {
     fun payload(): Result<String>
 
     data class Text(val value: String) : QrDraft {
-        override fun payload(): Result<String> = buildPayload { value.required("Text") }
+        override fun payload(): Result<String> = buildPayload {
+            value.takeIf(String::isNotBlank) ?: throw QrInputError(R.string.enter_text)
+        }
+    }
+
+    // A scanned value is encoded exactly, including surrounding whitespace.
+    data class Scanned(val raw: String) : QrDraft {
+        override fun payload(): Result<String> = Result.success(raw)
     }
 
     data class Website(val value: String) : QrDraft {
         override fun payload(): Result<String> =
             buildPayload {
-                val input = value.required("Website")
-                val normalized = if ("://" in input) input else "https://$input"
-                val uri = URI(normalized)
-                require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) {
-                    "Enter a valid http or https address"
-                }
-                normalized
+                val input = value.required(R.string.invalid_website)
+                safeWebUrl(input, allowBareHost = true) ?: throw QrInputError(R.string.invalid_website)
             }
     }
 
@@ -43,12 +46,13 @@ sealed interface QrDraft {
     ) : QrDraft {
         override fun payload(): Result<String> =
             buildPayload {
-                val network = ssid.required("Network name")
+                // Spaces at either end can be part of a network name.
+                if (ssid.isBlank()) throw QrInputError(R.string.enter_network)
                 if (security == WifiSecurity.WPA) {
-                    require(password.length in 8..63) { "Wi-Fi password must contain 8 to 63 characters" }
+                    if (password.length !in 8..63) throw QrInputError(R.string.invalid_wifi_password)
                 }
                 val secret = if (security == WifiSecurity.OPEN) "" else password
-                "WIFI:T:${security.wireValue};S:${network.escapeWifi()};P:${secret.escapeWifi()};H:$hidden;;"
+                "WIFI:T:${security.wireValue};S:${ssid.escapeWifi()};P:${secret.escapeWifi()};H:$hidden;;"
             }
     }
 
@@ -60,12 +64,14 @@ sealed interface QrDraft {
     ) : QrDraft {
         override fun payload(): Result<String> =
             buildPayload {
-                val lines = mutableListOf("BEGIN:VCARD", "VERSION:3.0", "FN:${name.required("Name").escapeVcard()}")
+                // Keep a single display name intact instead of guessing the order of its parts.
+                val displayName = name.required(R.string.enter_name).escapeVcard()
+                val lines = mutableListOf("BEGIN:VCARD", "VERSION:3.0", "N:$displayName;;;;", "FN:$displayName")
                 if (organization.isNotBlank()) lines += "ORG:${organization.trim().escapeVcard()}"
-                if (phone.isNotBlank()) lines += "TEL:${phone.trim().escapeVcard()}"
-                if (email.isNotBlank()) lines += "EMAIL:${email.trim().escapeVcard()}"
+                if (phone.isNotBlank()) lines += "TEL:${phone.dialString().escapeVcard()}"
+                if (email.isNotBlank()) lines += "EMAIL:${email.validatedAddress().escapeVcard()}"
                 lines += "END:VCARD"
-                lines.joinToString("\n")
+                lines.joinToString("\r\n", postfix = "\r\n")
             }
     }
 
@@ -76,15 +82,13 @@ sealed interface QrDraft {
     ) : QrDraft {
         override fun payload(): Result<String> =
             buildPayload {
-                val recipient = address.required("Email")
-                val at = recipient.lastIndexOf('@')
-                require(at in 1..<recipient.lastIndex) { "Enter a valid email address" }
-                "MATMSG:TO:${recipient.escapeField()};SUB:${subject.trim().escapeField()};BODY:${body.trim().escapeField()};;"
+                val recipient = address.validatedAddress()
+                "MATMSG:TO:${recipient.escapeField()};SUB:${subject.escapeField()};BODY:${body.escapeField()};;"
             }
     }
 
     data class Phone(val number: String) : QrDraft {
-        override fun payload(): Result<String> = buildPayload { "tel:${number.required("Phone number")}" }
+        override fun payload(): Result<String> = buildPayload { "tel:${number.dialString().replace("#", "%23")}" }
     }
 
     data class Sms(
@@ -92,7 +96,11 @@ sealed interface QrDraft {
         val message: String = "",
     ) : QrDraft {
         override fun payload(): Result<String> =
-            buildPayload { "SMSTO:${number.required("Phone number")}:${message.trim().escapeField()}" }
+            buildPayload {
+                val recipient = number.smsRecipient() ?: throw QrInputError(R.string.enter_phone)
+                // ZXing treats everything after the recipient separator as literal text.
+                "SMSTO:$recipient:$message"
+            }
     }
 
     data class Location(
@@ -101,11 +109,11 @@ sealed interface QrDraft {
     ) : QrDraft {
         override fun payload(): Result<String> =
             buildPayload {
-                val lat = latitude.trim().toDoubleOrNull()
-                val lon = longitude.trim().toDoubleOrNull()
-                require(lat != null && lat in -90.0..90.0) { "Latitude must be between -90 and 90" }
-                require(lon != null && lon in -180.0..180.0) { "Longitude must be between -180 and 180" }
-                "geo:${latitude.trim()},${longitude.trim()}"
+                val lat = latitude.trim().replace(',', '.')
+                val lon = longitude.trim().replace(',', '.')
+                if ((lat.toDoubleOrNull() ?: Double.NaN) !in -90.0..90.0) throw QrInputError(R.string.invalid_latitude)
+                if ((lon.toDoubleOrNull() ?: Double.NaN) !in -180.0..180.0) throw QrInputError(R.string.invalid_longitude)
+                "geo:$lat,$lon"
             }
     }
 
@@ -120,12 +128,12 @@ sealed interface QrDraft {
             buildPayload {
                 val startTime = LocalDateTime.parse(start.trim())
                 val endTime = LocalDateTime.parse(end.trim())
-                require(endTime.isAfter(startTime)) { "End must be after start" }
+                if (!endTime.isAfter(startTime)) throw QrInputError(R.string.invalid_event_end)
                 buildList {
                     add("BEGIN:VCALENDAR")
                     add("VERSION:2.0")
                     add("BEGIN:VEVENT")
-                    add("SUMMARY:${title.required("Title").escapeVcard()}")
+                    add("SUMMARY:${title.required(R.string.enter_event_title).escapeVcard()}")
                     add("DTSTART:${startTime.format(QR_DATE_TIME)}")
                     add("DTEND:${endTime.format(QR_DATE_TIME)}")
                     if (location.isNotBlank()) add("LOCATION:${location.trim().escapeVcard()}")
@@ -144,6 +152,10 @@ data class QrStyle(
     val moduleShape: ModuleShape = ModuleShape.ROUNDED,
     val finderShape: ModuleShape = ModuleShape.SQUARE,
 ) {
+    companion object {
+        val Plain = QrStyle(foreground = "#000000", finder = "#000000", moduleShape = ModuleShape.SQUARE)
+    }
+
     fun parse(): Result<ParsedQrStyle> =
         buildPayload {
             val parsed =
@@ -154,12 +166,9 @@ data class QrStyle(
                     moduleShape = moduleShape,
                     finderShape = finderShape,
                 )
-            require(contrast(parsed.foreground, parsed.background) >= MIN_QR_CONTRAST) {
-                "Foreground and background need more contrast"
-            }
-            require(contrast(parsed.finder, parsed.background) >= MIN_QR_CONTRAST) {
-                "Finder and background need more contrast"
-            }
+            if (contrast(parsed.foreground, parsed.background) < MIN_QR_CONTRAST ||
+                contrast(parsed.finder, parsed.background) < MIN_QR_CONTRAST
+            ) throw QrInputError(R.string.invalid_qr_contrast)
             parsed
         }
 }
@@ -177,7 +186,62 @@ private const val MIN_QR_CONTRAST = 3.0
 
 private inline fun <T> buildPayload(block: () -> T): Result<T> = runCatching(block)
 
-private fun String.required(label: String): String = trim().also { require(it.isNotEmpty()) { "$label is required" } }
+internal class QrInputError(@StringRes val messageId: Int) : IllegalArgumentException()
+
+private fun String.validatedAddress(): String {
+    val recipient = required(R.string.invalid_email)
+    val at = recipient.lastIndexOf('@')
+    if (at !in 1..<recipient.lastIndex || at != recipient.indexOf('@') ||
+        recipient.any { it.isWhitespace() || it.isISOControl() } ||
+        !validEmailName(recipient.substring(0, at)) ||
+        !validEmailDomain(recipient.substring(at + 1))
+    ) {
+        throw QrInputError(R.string.invalid_email)
+    }
+    return recipient
+}
+
+private fun String.dialString(): String {
+    // Address books can insert grouping separators and direction marks in copied numbers.
+    val number = buildString {
+        for (c in this@dialString) {
+            when (c) {
+                '\u200e', '\u200f', '\u061c' -> continue
+                '\u00a0', '\u202f', '\u2007', '/' -> append(' ')
+                '\u2010', '\u2011' -> append('-')
+                else -> append(c)
+            }
+        }
+    }.trim()
+    val destination = number.substringBefore(',').substringBefore(';')
+    if (destination.none { it in '0'..'9' } ||
+        number.removePrefix("+").any { it !in '0'..'9' && it !in " .-()*#,;" }
+    ) {
+        throw QrInputError(R.string.enter_phone)
+    }
+    return number
+}
+
+// Check label syntax without changing the address encoded in the QR code.
+private fun validEmailName(name: String): Boolean {
+    if (name.length >= 2 && name.first() == '"' && name.last() == '"') {
+        return name.length > 2 && '"' !in name.substring(1, name.lastIndex)
+    }
+    return !name.startsWith('.') && !name.endsWith('.') && ".." !in name &&
+        name.none { it in "(),:;<>[\\]\"" }
+}
+
+private fun validEmailDomain(domain: String): Boolean {
+    val ascii = try {
+        IDN.toASCII(domain, IDN.USE_STD3_ASCII_RULES)
+    } catch (_: IllegalArgumentException) {
+        return false
+    }
+    return ascii.length in 1..253 && ascii.split('.').all { it.length in 1..63 }
+}
+
+private fun String.required(@StringRes error: Int): String =
+    trim().takeIf(String::isNotEmpty) ?: throw QrInputError(error)
 
 private fun String.escapeWifi(): String = buildString {
     this@escapeWifi.forEach { character ->
@@ -190,20 +254,18 @@ private fun String.escapeField(): String =
     replace("\\", "\\\\").replace(";", "\\;").replace(":", "\\:").replace(",", "\\,")
 
 private fun String.escapeVcard(): String =
-    replace("\\", "\\\\").replace("\n", "\\n").replace(";", "\\;").replace(",", "\\,")
+    replace("\\", "\\\\").replace("\r\n", "\n").replace("\r", "\n")
+        .replace("\n", "\\n").replace(";", "\\;").replace(",", "\\,")
 
 private fun String.parseColor(): Int {
-    require(length == 7 && first() == '#' && drop(1).all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) {
-        "Use a color in #RRGGBB format"
+    if (length != 7 || first() != '#' || drop(1).any { it !in '0'..'9' && it.lowercaseChar() !in 'a'..'f' }) {
+        throw QrInputError(R.string.invalid_qr_color)
     }
     return (0xFF000000 or drop(1).toLong(16)).toInt()
 }
 
-private fun contrast(first: Int, second: Int): Double {
-    val light = maxOf(first.luminance(), second.luminance())
-    val dark = minOf(first.luminance(), second.luminance())
-    return (light + 0.05) / (dark + 0.05)
-}
+private fun contrast(ink: Int, background: Int): Double =
+    (background.luminance() + 0.05) / (ink.luminance() + 0.05)
 
 private fun Int.luminance(): Double {
     fun channel(shift: Int): Double {

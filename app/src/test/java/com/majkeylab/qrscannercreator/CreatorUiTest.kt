@@ -19,14 +19,19 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -34,6 +39,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
@@ -41,6 +47,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,6 +62,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29], qualifiers = "w400dp-h900dp")
@@ -81,6 +89,153 @@ class CreatorUiTest {
             node(R.string.generate_qr).performClick()
             waitForGeneration()
             node(R.string.share_qr_code).assertIsEnabled()
+        }
+    }
+
+    @Test
+    fun websiteOpensACheckedPreviewAndReturnsToTheSameDraft() {
+        launchCreator().use { controller ->
+            node(R.string.type_website).performClick()
+            node(R.string.website).performTextInput("example.com/menu")
+            node(R.string.generate_qr).performScrollTo().performClick()
+            waitForGeneration()
+            val activity = controller.get()
+            compose.onNodeWithText("https://example.com/menu").assertIsDisplayed()
+            compose.onNodeWithText(activity.getString(R.string.checked_qr, 2048, 2048)).assertIsDisplayed()
+            node(R.string.share_qr_code).assertIsDisplayed()
+            assertNull(shadowOf(activity).nextStartedActivity)
+
+            val qr = compose.onNodeWithContentDescription(activity.getString(R.string.qr_preview))
+            qr.performClick()
+            node(R.string.share_qr_code).assertDoesNotExist()
+            val close = compose.onNodeWithContentDescription(activity.getString(R.string.exit_full_screen))
+            close.assertIsDisplayed().performClick()
+            node(R.string.full_screen).performScrollTo().performClick()
+            close.assertIsDisplayed()
+            qr.performClick()
+            controller.recreate()
+            node(R.string.share_qr_code).assertIsDisplayed()
+            node(R.string.edit_qr).performClick()
+            node(R.string.website).assertTextContains("example.com/menu")
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) // Truncation depends on real text wrapping.
+    fun longUserInfoCannotHideTheHostAndTheFullAddressCanBeRead() {
+        launchCreator().use { controller ->
+            val address = "accounts.example.org.".repeat(25) + "@example.com/menu?id=42"
+            node(R.string.type_website).performClick()
+            node(R.string.website).performTextInput("https://$address")
+            node(R.string.generate_qr).performScrollTo().performClick()
+            waitForGeneration()
+            assertFalse(compose.onNodeWithText("example.com").assertIsDisplayed().isTruncated())
+            val url = compose.onNode(hasText("https://$address") and hasAnyAncestor(isDialog()))
+            assertTrue(url.isTruncated())
+            node(R.string.show_more).performScrollTo().performClick()
+            assertFalse(url.isTruncated())
+            node(R.string.show_less).assertExists()
+            assertNull(shadowOf(controller.get()).nextStartedActivity)
+        }
+    }
+
+    @Test
+    fun onlyPlainCodesWithoutALogoGoBeyondTheHighCorrectionLimit() = runBlocking<Unit> {
+        val text = "x".repeat(1_201)
+        val logo = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        for ((style, image) in listOf(QrStyle.Plain to logo, QrStyle() to null)) {
+            val failure = runCatching { QrRenderer.verifiedBitmap(text, style, image) }.exceptionOrNull()
+            assertEquals(R.string.qr_too_long, (failure as QrInputError).messageId)
+        }
+        assertEquals(2048, QrRenderer.verifiedBitmap(text, QrStyle.Plain, null).width)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun smsPreviewExpandsTheExactMessageBeforeSharing() {
+        launchCreator().use { controller ->
+            val body = "  Hi, 5:30; C:\\new + %20\nLine 2\nLine 3\nLine 4  "
+            node(R.string.type_sms).performClick()
+            node(R.string.phone_number).performTextInput("+123")
+            node(R.string.message).performTextReplacement(body)
+            node(R.string.generate_qr).performScrollTo().performClick()
+            waitForGeneration()
+            compose.onNode(hasText("+123") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+            val message = compose.onNode(hasText(body) and hasAnyAncestor(isDialog()))
+            assertTrue(message.isTruncated())
+            node(R.string.show_more).performScrollTo().performClick()
+            assertFalse(message.isTruncated())
+            node(R.string.show_less).performScrollTo().performClick()
+            assertTrue(message.isTruncated())
+            node(R.string.share_qr_code).performScrollTo().assertIsEnabled()
+            assertNull(shadowOf(controller.get()).nextStartedActivity)
+        }
+    }
+
+    @Test
+    fun defaultDesignOffersAPlainCodeAt1201BytesAndPreservesTheText() {
+        launchCreator().use {
+            val text = " " + "x".repeat(1_199) + " "
+            compose.onNode(hasSetTextAction()).performTextReplacement(text)
+            node(R.string.generate_qr).performScrollTo().performClick()
+            waitForGeneration()
+            node(R.string.qr_style_too_long).assertIsDisplayed()
+            node(R.string.use_plain_qr).performScrollTo().performClick()
+            waitForGeneration()
+            compose.onNode(hasText(text) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+            node(R.string.share_qr_code).performScrollTo().assertIsEnabled()
+            node(R.string.edit_qr).performScrollTo().performClick()
+            compose.onNode(hasSetTextAction()).assertTextContains(text)
+        }
+    }
+
+    @Test
+    fun oversizedPlainCodeAsksForLessTextWithoutOfferingTheSameRetry() {
+        launchCreator().use {
+            compose.onNode(hasSetTextAction()).performTextReplacement("x".repeat(2_953))
+            node(R.string.generate_qr).performScrollTo().performClick()
+            waitForGeneration()
+            node(R.string.use_plain_qr).performScrollTo().performClick()
+            waitForGeneration()
+            node(R.string.qr_too_long).assertIsDisplayed()
+            node(R.string.use_plain_qr).assertDoesNotExist()
+            node(R.string.share_qr_code).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun unreadableStyleOffersAPrintableCopyWithoutOverwritingTheDesign() {
+        launchCreator().use {
+            compose.onNode(hasSetTextAction()).performTextInput("Paper menu")
+            node(R.string.show_appearance).performScrollTo().performClick()
+            scrollTo(R.string.foreground_color).performTextReplacement("#FFFFFF")
+            scrollTo(R.string.generate_qr).performClick()
+            waitForGeneration()
+            node(R.string.invalid_qr_contrast).assertIsDisplayed()
+            node(R.string.share_qr_code).assertDoesNotExist()
+            node(R.string.use_plain_qr).performScrollTo().performClick()
+            waitForGeneration()
+            node(R.string.share_qr_code).assertIsEnabled()
+            node(R.string.edit_qr).performClick()
+            scrollTo(R.string.foreground_color).assertTextContains("#FFFFFF")
+            scrollTo(R.string.content_type)
+            compose.onNode(hasSetTextAction() and hasText("Paper menu")).assertExists()
+        }
+    }
+
+    @Test
+    fun messageDraftsDoNotCrossBetweenSmsAndEmail() {
+        launchCreator().use {
+            node(R.string.type_phone).performClick()
+            node(R.string.phone_number).performTextInput("123456")
+            node(R.string.type_email).performClick()
+            node(R.string.message).performTextInput("Email draft")
+            node(R.string.type_sms).performClick()
+            node(R.string.phone_number).assertTextContains("")
+            node(R.string.message).assertTextContains("")
+            node(R.string.message).performTextInput("SMS draft")
+            node(R.string.type_email).performClick()
+            node(R.string.message).assertTextContains("Email draft")
         }
     }
 
@@ -144,7 +299,8 @@ class CreatorUiTest {
             val share = node(R.string.share_qr_code).performScrollTo()
             val oldTap = checkNotNull(share.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
             share.performClick()
-            node(R.string.generate_qr).assertIsNotEnabled()
+            node(R.string.share_qr_code).assertIsNotEnabled()
+            node(R.string.edit_qr).performClick()
             input.performScrollTo().performTextReplacement("second")
             waitForGeneration()
             assertEquals(1, cancelled)
@@ -304,12 +460,13 @@ class CreatorUiTest {
     }
 
     @Test
-    fun cancellingANewerLogoPickDiscardsTheOldReadAndPreservesThePreview() {
+    fun cancellingANewerLogoPickDiscardsTheOldReadAndKeepsTheOriginalDraft() {
         launchCreator().use { controller ->
             val activity = controller.get()
             compose.onNode(hasSetTextAction()).performTextInput("Original")
             node(R.string.generate_qr).performScrollTo().performClick()
             waitForGeneration()
+            node(R.string.edit_qr).performClick()
             node(R.string.show_appearance).performScrollTo().performClick()
             val read = BlockedRead()
             try {
@@ -321,10 +478,11 @@ class CreatorUiTest {
             } finally {
                 read.release()
             }
-            scrollTo(R.string.generate_qr).assertIsEnabled()
-            scrollTo(R.string.share_qr_code).assertIsEnabled()
             scrollTo(R.string.choose_logo).assertExists()
             node(R.string.pick_image_failed).assertDoesNotExist()
+            scrollTo(R.string.generate_qr).assertIsEnabled().performClick()
+            waitForGeneration()
+            node(R.string.share_qr_code).assertIsEnabled()
         }
     }
 
@@ -468,10 +626,16 @@ class CreatorUiTest {
     }
 
     private fun waitForGeneration() {
-        compose.waitUntil {
+        compose.waitUntil(timeoutMillis = 10_000) {
             shadowOf(Looper.getMainLooper()).idle()
             isEnabled().matches(node(R.string.generate_qr).fetchSemanticsNode())
         }
+    }
+
+    private fun SemanticsNodeInteraction.isTruncated(): Boolean {
+        val layouts = mutableListOf<TextLayoutResult>()
+        performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        return layouts.single().hasVisualOverflow
     }
 
     private fun waitForText(text: String) {

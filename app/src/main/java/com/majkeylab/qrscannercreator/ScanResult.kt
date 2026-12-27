@@ -1,6 +1,7 @@
 package com.majkeylab.qrscannercreator
 
 import java.net.URI
+import java.net.URISyntaxException
 import java.net.URLDecoder
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -30,9 +31,14 @@ sealed interface ScanResult {
     val raw: String
     val action: ScanAction
 
-    data class Web(val url: String) : ScanResult {
-        override val raw: String = url
+    data class Web(
+        val url: String,
+        override val raw: String = url,
+    ) : ScanResult {
         override val action: ScanAction = ScanAction.OPEN_WEB
+
+        // The site the link opens, without any user info placed before it.
+        val host: String get() = URI(url).host
     }
 
     data class Wifi(
@@ -103,35 +109,62 @@ sealed interface ScanResult {
     }
 }
 
-fun parseScanResult(value: String): ScanResult {
-    val raw = value.trim()
-    safeWebUrl(raw)?.let { return ScanResult.Web(it) }
+fun parseScanResult(raw: String): ScanResult {
+    // Recognize the type without surrounding whitespace, but keep the exact scanned value.
+    val content = raw.trim()
+    safeWebUrl(content)?.let { return ScanResult.Web(it, raw) }
     return when {
-        raw.startsWith("WIFI:", ignoreCase = true) -> parseWifi(raw) ?: ScanResult.Text(raw)
-        raw.startsWith("BEGIN:VCARD", ignoreCase = true) -> parseContact(raw) ?: ScanResult.Text(raw)
-        raw.startsWith("MATMSG:", ignoreCase = true) -> parseMatmsg(raw) ?: ScanResult.Text(raw)
-        raw.startsWith("mailto:", ignoreCase = true) -> parseMailto(raw) ?: ScanResult.Text(raw)
-        raw.startsWith("tel:", ignoreCase = true) ->
-            raw.substringAfter(':').takeIf(String::isNotBlank)?.let { ScanResult.Phone(it, raw) }
-                ?: ScanResult.Text(raw)
-        raw.startsWith("SMSTO:", ignoreCase = true) -> parseSms(raw, "SMSTO:") ?: ScanResult.Text(raw)
-        raw.startsWith("sms:", ignoreCase = true) -> parseSms(raw, "sms:") ?: ScanResult.Text(raw)
-        raw.startsWith("geo:", ignoreCase = true) -> parseGeo(raw) ?: ScanResult.Text(raw)
-        raw.startsWith("BEGIN:VCALENDAR", ignoreCase = true) -> parseEvent(raw) ?: ScanResult.Text(raw)
-        else -> ScanResult.Text(raw)
-    }
+        content.startsWith("WIFI:", ignoreCase = true) -> parseWifi(content, raw)
+        content.startsWith("BEGIN:VCARD", ignoreCase = true) -> parseContact(content, raw)
+        content.startsWith("MATMSG:", ignoreCase = true) -> parseMatmsg(content, raw)
+        content.startsWith("mailto:", ignoreCase = true) -> parseMailto(content, raw)
+        content.startsWith("tel:", ignoreCase = true) ->
+            content.substringAfter(':').replace("%23", "#").takeIf(String::isNotBlank)?.let { ScanResult.Phone(it, raw) }
+        content.startsWith("SMSTO:", ignoreCase = true) -> parseSms(raw, uri = false)
+        content.startsWith("sms:", ignoreCase = true) -> parseSms(raw, uri = true)
+        content.startsWith("geo:", ignoreCase = true) -> parseGeo(content, raw)
+        content.startsWith("BEGIN:VCALENDAR", ignoreCase = true) -> parseEvent(content, raw)
+        else -> null
+    } ?: ScanResult.Text(raw)
 }
 
-internal fun safeWebUrl(value: String): String? =
-    runCatching {
-        val uri = URI(value.trim())
-        value.trim().takeIf {
-            uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()
+internal fun safeWebUrl(value: String, allowBareHost: Boolean = false): String? {
+    val input = value.trim()
+    val url = if (input.startsWith("https://", ignoreCase = true) || input.startsWith("http://", ignoreCase = true)) {
+        val scheme = input.substringBefore(':')
+        scheme.lowercase() + input.substring(scheme.length)
+    } else {
+        if (!allowBareHost) return null
+        // A bare host may have a port. Never turn a different scheme into user info or a port.
+        val authority = input.substringBefore('/').substringBefore('?').substringBefore('#')
+        if ('@' in authority) return null
+        if (':' in authority && !authority.startsWith('[')) {
+            val host = authority.substringBefore(':')
+            if ('.' !in host && !host.equals("localhost", ignoreCase = true)) return null
         }
-    }.getOrNull()
+        "https://$input"
+    }
+    val uri = try {
+        URI(url)
+    } catch (_: URISyntaxException) {
+        return null
+    }
+    val host = uri.host?.removeSuffix(".")?.takeIf(String::isNotBlank) ?: return null
+    // Keep IDNs in their explicit ASCII form. Do not guess what a browser will make of an encoded host.
+    val authority = uri.rawAuthority ?: return null
+    if (authority.count { it == '@' } > 1 || '\\' in authority) return null
+    val server = authority.substringAfterLast('@')
+    if (server.any { it.code > 127 || it == '%' } || server.endsWith(':') || uri.port !in -1..65535) return null
+    // Browsers can silently reinterpret an integer, octal or hex host as a different-looking IPv4 address.
+    if (NUMERIC_LABEL.matches(host.substringAfterLast('.'))) {
+        val parts = host.split('.')
+        if (parts.size != 4 || parts.any { it.toUByteOrNull()?.toString() != it }) return null
+    }
+    return url
+}
 
-private fun parseWifi(raw: String): ScanResult.Wifi? {
-    val fields = parseFields(raw.substringAfter(':'))
+private fun parseWifi(content: String, raw: String): ScanResult.Wifi? {
+    val fields = parseFields(content.substringAfter(':'))
     val ssid = fields["S"]?.takeIf(String::isNotBlank) ?: return null
     val encryption =
         when (fields["T"]?.uppercase()) {
@@ -144,8 +177,8 @@ private fun parseWifi(raw: String): ScanResult.Wifi? {
     return ScanResult.Wifi(ssid, fields["P"].orEmpty(), encryption, raw, hidden = fields["H"].toBoolean())
 }
 
-private fun parseContact(raw: String): ScanResult.Contact? {
-    val fields = parseLines(raw)
+private fun parseContact(content: String, raw: String): ScanResult.Contact? {
+    val fields = parseLines(content)
     val name = fields.firstValue("FN")
     val phone = fields.firstValue("TEL")
     val email = fields.firstValue("EMAIL")
@@ -154,38 +187,50 @@ private fun parseContact(raw: String): ScanResult.Contact? {
     return ScanResult.Contact(name, phone, email, organization, raw)
 }
 
-private fun parseMatmsg(raw: String): ScanResult.Email? {
-    val fields = parseFields(raw.substringAfter(':'))
+private fun parseMatmsg(content: String, raw: String): ScanResult.Email? {
+    val fields = parseFields(content.substringAfter(':'))
     val address = fields["TO"]?.takeIf(String::isNotBlank) ?: return null
     return ScanResult.Email(address, fields["SUB"].orEmpty(), fields["BODY"].orEmpty(), raw)
 }
 
-private fun parseMailto(raw: String): ScanResult.Email? =
+private fun parseMailto(content: String, raw: String): ScanResult.Email? =
     runCatching {
-        val uri = URI(raw)
-        val content = uri.rawSchemeSpecificPart
-        val address = decode(content.substringBefore('?')).takeIf(String::isNotBlank) ?: return null
-        val query = parseQuery(content.substringAfter('?', ""))
+        val message = URI(content).rawSchemeSpecificPart
+        val address = decode(message.substringBefore('?')).takeIf(String::isNotBlank) ?: return null
+        val query = parseQuery(message.substringAfter('?', ""))
         ScanResult.Email(address, query["subject"].orEmpty(), query["body"].orEmpty(), raw)
     }.getOrNull()
 
-private fun parseSms(raw: String, prefix: String): ScanResult.Sms? {
-    val parts = splitEscaped(raw.substring(prefix.length), ':')
-    val number = parts.firstOrNull()?.takeIf(String::isNotBlank) ?: return null
-    return ScanResult.Sms(number, parts.drop(1).joinToString(":").unescape(), raw)
+internal fun String.smsRecipient(): String? = trim().takeIf { number ->
+    number.any { it in '0'..'9' } && number.removePrefix("+").all { it in '0'..'9' || it in " .-()" }
 }
 
-private fun parseGeo(raw: String): ScanResult.Geo? {
-    val coordinates = raw.substringAfter(':').substringBefore('?').split(',', limit = 2)
+private fun parseSms(raw: String, uri: Boolean): ScanResult.Sms? {
+    val fields = raw.substringAfter(':')
+    if (!uri || ':' in fields.substringBefore('?')) {
+        val number = fields.substringBefore(':').smsRecipient() ?: return null
+        return ScanResult.Sms(number, fields.substringAfter(':', ""), raw)
+    }
+    return try {
+        val number = decode(fields.substringBefore('?')).smsRecipient() ?: return null
+        val query = parseQuery(fields.substringAfter('?', ""))
+        ScanResult.Sms(number, query["body"].orEmpty(), raw)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
+
+private fun parseGeo(content: String, raw: String): ScanResult.Geo? {
+    val coordinates = content.substringAfter(':').substringBefore('?').split(',', limit = 2)
     val latitude = coordinates.getOrNull(0)?.toDoubleOrNull() ?: return null
     val longitude = coordinates.getOrNull(1)?.toDoubleOrNull() ?: return null
     if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return null
     return ScanResult.Geo(latitude, longitude, raw)
 }
 
-private fun parseEvent(raw: String): ScanResult.Event? =
+private fun parseEvent(content: String, raw: String): ScanResult.Event? =
     runCatching {
-        val fields = parseLines(raw)
+        val fields = parseLines(content)
         val start = LocalDateTime.parse(fields.firstValue("DTSTART"), QR_DATE_TIME)
         val end = LocalDateTime.parse(fields.firstValue("DTEND"), QR_DATE_TIME)
         val zone = ZoneId.systemDefault()
@@ -281,3 +326,4 @@ private fun String.unescape(): String = buildString {
 private fun decode(value: String): String = URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")
 
 private val QR_DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
+private val NUMERIC_LABEL = Regex("[0-9]+|0[xX][0-9a-fA-F]*")
