@@ -18,7 +18,7 @@ class PreviewSmoke : Instrumentation() {
     override fun onStart() {
         val result = runCatching {
             val launch = Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val activity = startActivitySync(launch)
+            var activity = startActivitySync(launch)
             try {
                 tap(R.string.create)
                 tap(R.string.type_website)
@@ -50,7 +50,20 @@ class PreviewSmoke : Instrumentation() {
                 val bounds = Rect()
                 generateSequence(exit) { it.parent }.last().getBoundsInScreen(bounds)
                 check(!frame.isEmpty && bounds.contains(frame)) { "Preview bounds $bounds do not cover $frame" }
-                click(exit, "exit full screen")
+                val monitor = addMonitor(MainActivity::class.java.name, null, false)
+                try {
+                    runOnMainSync { activity.recreate() }
+                    activity = checkNotNull(waitForMonitorWithTimeout(monitor, 10_000)) {
+                        "Preview activity did not return after recreation"
+                    }
+                } finally {
+                    removeMonitor(monitor)
+                }
+                waitForIdleSync()
+                val restored = awaitNode("expanded preview after recreation") {
+                    it.contentDescription?.toString() == targetContext.getString(R.string.exit_full_screen)
+                }
+                click(restored, "exit full screen")
                 awaitNode("preview actions", scroll = true) {
                     it.text?.toString() == targetContext.getString(R.string.share_qr_code) && it.isEnabled
                 }

@@ -36,6 +36,18 @@ class QrPayloadTest {
     }
 
     @Test
+    fun emailRejectsEmptyUnquotedPartsWithoutRewritingTheRecipient() {
+        for (local in listOf(".user", "user.", "first..last", "user,name", "<user>", "user\"name")) {
+            assertTrue(local, QrDraft.Email("$local@example.org").payload().isFailure)
+        }
+        for (local in listOf("first.last+show", "o'connor", "\"first..last\"", "příjemce")) {
+            val address = "$local@example.org"
+            val payload = QrDraft.Email(address).payload().getOrThrow()
+            assertEquals(address, (parseScanResult(payload) as ScanResult.Email).address)
+        }
+    }
+
+    @Test
     fun emailKeepsIndentationTrailingLineBreaksAndLiteralSeparators() {
         val subject = " Agenda: 12, 14; 15 "
         val body = "\n    Meet at 9:30; path C:\\new\\folder\n\n"

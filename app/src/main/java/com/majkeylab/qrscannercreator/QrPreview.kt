@@ -173,7 +173,7 @@ private fun QrPreviewDialog(
     @StringRes returnLabel: Int,
     onShare: () -> Unit,
 ) {
-    var expanded by remember(code) { mutableStateOf(false) }
+    var expanded by retain(code) { mutableStateOf(false) }
     val bitmap = remember(code) { code.image.asImageBitmap() }
     val toggle = stringResource(if (expanded) R.string.exit_full_screen else R.string.full_screen)
     val image: @Composable (Modifier) -> Unit = { modifier ->

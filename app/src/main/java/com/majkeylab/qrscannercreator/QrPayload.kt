@@ -86,6 +86,7 @@ sealed interface QrDraft {
                 val at = recipient.lastIndexOf('@')
                 if (at !in 1..<recipient.lastIndex || at != recipient.indexOf('@') ||
                     recipient.any { it.isWhitespace() || it.isISOControl() } ||
+                    !validEmailName(recipient.substring(0, at)) ||
                     !validEmailDomain(recipient.substring(at + 1))
                 ) {
                     throw QrInputError(R.string.invalid_email)
@@ -196,6 +197,14 @@ private inline fun <T> buildPayload(block: () -> T): Result<T> = runCatching(blo
 internal class QrInputError(@StringRes val messageId: Int) : IllegalArgumentException()
 
 // Check label syntax without changing the address encoded in the QR code.
+private fun validEmailName(name: String): Boolean {
+    if (name.length >= 2 && name.first() == '"' && name.last() == '"') {
+        return name.length > 2 && '"' !in name.substring(1, name.lastIndex)
+    }
+    return !name.startsWith('.') && !name.endsWith('.') && ".." !in name &&
+        name.none { it in "(),:;<>[\\]\"" }
+}
+
 private fun validEmailDomain(domain: String): Boolean {
     val ascii = try {
         IDN.toASCII(domain, IDN.USE_STD3_ASCII_RULES)
