@@ -16,8 +16,8 @@ android {
         if (providers.gradleProperty("previewSmoke").orNull == "true") {
             testInstrumentationRunner = "com.majkeylab.qrscannercreator.PreviewSmoke"
         }
-        versionCode = 16
-        versionName = "1.2.0"
+        versionCode = 17
+        versionName = "1.2.1"
         buildConfigField("boolean", "ENABLE_DONATIONS", "false")
     }
 

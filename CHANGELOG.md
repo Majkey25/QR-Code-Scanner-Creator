@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1 - 2026-12-28
+
+- Read gallery images in strips to use less memory when scanning large pictures.
+
 ## 1.2.0 - 2026-12-27
 
 - Choose a code type and check the decoded contents before sharing. The full-screen preview stays bright. Go back to edit the same draft without entering it again.
