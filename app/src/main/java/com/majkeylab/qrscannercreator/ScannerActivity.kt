@@ -212,13 +212,14 @@ class ScannerActivity : ComponentActivity() {
     private fun decodeGalleryQr(uri: Uri): String? {
         val bitmap = contentResolver.readQrImage(uri, MAX_GALLERY_DIMENSION)
         val width = bitmap.width
-        val height = bitmap.height
-        val pixels = try {
-            IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
+        val source = try {
+            galleryLuminance(width, bitmap.height) { pixels, top, rows ->
+                bitmap.getPixels(pixels, 0, width, 0, top, width, rows)
+            }
         } finally {
             bitmap.recycle()
         }
-        return decodeQrPixels(width, height, pixels)
+        return decodeQr(source)
     }
 
     companion object {
