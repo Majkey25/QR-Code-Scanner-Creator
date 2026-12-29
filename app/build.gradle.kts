@@ -81,7 +81,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("com.android.billingclient:billing:9.1.0")
+    implementation("com.android.billingclient:billing:9.2.1")
     implementation("com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.6.0")
     implementation("com.google.android.ump:user-messaging-platform:4.0.0")
     implementation("com.google.zxing:core:3.5.4")
