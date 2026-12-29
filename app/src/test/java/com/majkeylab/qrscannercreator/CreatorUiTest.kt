@@ -17,6 +17,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -280,7 +281,27 @@ class CreatorUiTest {
     }
 
     @Test
-    fun editingAndRecreationCancelPendingSharesAndRejectLateTaps() {
+    fun lateShareTapCannotShareAReplacementPreview() = runBlocking<Unit> {
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            val image = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            val first = QrPreview(image, parseScanResult("first"))
+            val second = QrPreview(image, parseScanResult("second"))
+            val preview = mutableStateOf<QrPreview?>(first)
+            val presentation = QrPresentation(controller.get().lifecycle, this, preview)
+            var attempts = 0
+
+            // A detached Compose button can no longer invoke its semantics action.
+            val lateTap = { presentation.share(first) { attempts++ } }
+            preview.value = second
+            lateTap()
+            assertEquals(0, attempts)
+            presentation.share(second) { attempts++ }
+            assertEquals(1, attempts)
+        }
+    }
+
+    @Test
+    fun editingAndRecreationCancelPendingShares() {
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
             var attempts = 0
             var cancelled = 0
@@ -296,9 +317,7 @@ class CreatorUiTest {
             input.performTextInput("first")
             node(R.string.generate_qr).performScrollTo().performClick()
             waitForGeneration()
-            val share = node(R.string.share_qr_code).performScrollTo()
-            val oldTap = checkNotNull(share.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
-            share.performClick()
+            node(R.string.share_qr_code).performScrollTo().performClick()
             node(R.string.share_qr_code).assertIsNotEnabled()
             node(R.string.edit_qr).performClick()
             input.performScrollTo().performTextReplacement("second")
@@ -308,9 +327,9 @@ class CreatorUiTest {
 
             node(R.string.generate_qr).performScrollTo().performClick()
             waitForGeneration()
-            compose.runOnIdle { oldTap() }
             assertEquals(1, attempts)
             node(R.string.share_qr_code).performScrollTo().performClick()
+            assertEquals(2, attempts)
             controller.recreate()
             compose.waitForIdle()
             assertEquals(2, cancelled)

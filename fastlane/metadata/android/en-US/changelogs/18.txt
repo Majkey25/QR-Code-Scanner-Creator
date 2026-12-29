@@ -1,0 +1,1 @@
+Updated the camera, user interface and advertising libraries.
