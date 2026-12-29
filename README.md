@@ -65,3 +65,7 @@ Scanning and creation run locally. Camera frames, selected images, and QR conten
 Coffee contributions do not remove ads or activate Premium. For private support, email [majkeylab@gmail.com](mailto:majkeylab@gmail.com).
 
 Copyright © 2026 Majkey25. The original source is available under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md).
+
+## Contributing
+
+Anyone can contribute. See [Contributing](CONTRIBUTING.md) for the fork-and-PR process and how to check your change.
