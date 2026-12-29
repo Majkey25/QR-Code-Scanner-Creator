@@ -4,11 +4,26 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QrRendererTest {
+    @Test
+    fun previewRequiresTheFinalImageToDecodeToTheExactPayload() {
+        val content = "Příliš žluťoučký kůň"
+        val image = QrRenderer.renderPixels(content, QrStyle().parse().getOrThrow(), 512)
+        image.verify(content)
+        val mismatch = assertThrows(QrInputError::class.java) { image.verify("different") }
+        assertEquals(R.string.unreadable_qr, mismatch.messageId)
+
+        image.pixels.fill(image.background)
+        val unreadable = assertThrows(QrInputError::class.java) { image.verify(content) }
+        assertEquals(R.string.unreadable_qr, unreadable.messageId)
+    }
+
     @Test
     fun defaultExportIsHighResolutionWithSharpModulesAndDecodes() {
         val content = "WIFI:T:WPA;S:Guest;P:password123;H:false;;"
@@ -48,6 +63,20 @@ class QrRendererTest {
     fun rendererRejectsContentBeyondSafeHighCorrectionCapacity() {
         val error = runCatching { QrRenderer.renderPixels("x".repeat(1201), QrStyle().parse().getOrThrow()) }
         assertTrue(error.isFailure)
+    }
+
+    @Test
+    fun lowerCorrectionAddsCapacityWithoutChangingTheContent() {
+        val plain = QrStyle.Plain.parse().getOrThrow()
+        fun render(content: String, level: ErrorCorrectionLevel) =
+            QrRenderer.renderPixels(content, plain, correction = level).verify(content)
+
+        render(" \n" + "Long scanned text. ".repeat(80) + "\t ", ErrorCorrectionLevel.M)
+        render("ž".repeat(1_476), ErrorCorrectionLevel.L)
+        for (content in listOf("x".repeat(2_953), "7".repeat(7_090), "x".repeat(1_000_000))) {
+            val error = assertThrows(QrInputError::class.java) { render(content, ErrorCorrectionLevel.L) }
+            assertEquals(R.string.qr_too_long, error.messageId)
+        }
     }
 
     @Test

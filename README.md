@@ -3,7 +3,7 @@
 [![Android CI](https://github.com/Majkey25/QR-Code-Scanner-Creator/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Majkey25/QR-Code-Scanner-Creator/actions/workflows/android-ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/Majkey25/QR-Code-Scanner-Creator)](https://github.com/Majkey25/QR-Code-Scanner-Creator/releases/latest)
 [![Android 10+](https://img.shields.io/badge/Android-10%2B-0B57F0)](https://developer.android.com/about/versions/10)
-[![License](https://img.shields.io/badge/license-source--visible-lightgrey)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
 An Android QR scanner and creator. Scan with CameraX or from the gallery, act on QR content, create styled codes, and share PNG files. Processing runs locally; chosen Android or sharing actions pass content to the receiving app.
 
@@ -16,6 +16,21 @@ An Android QR scanner and creator. Scan with CameraX or from the gallery, act on
 - Shares native 2048 × 2048 PNG files without storage permission.
 - Shows restrained ads with consent controls; monthly or lifetime QR Premium removes every ad through Google Play.
 - Includes English and Czech UI.
+
+## From a code to an action
+
+Scan a website code, inspect the decoded address, then choose whether to open it. Selecting an existing picture skips the camera step.
+
+```mermaid
+flowchart TD
+    Cam["CameraX frame"] --> Decode["Decode QR content"]
+    Photo["Selected image"] --> Decode
+    Decode --> Result["Show the result"]
+    Result -->|Review only| Stay["Stay in the scanner"]
+    Result -->|Choose an action| App["Hand off to Android"]
+```
+
+For a gallery image that fails to scan, start with [QrImageDecoder](app/src/main/java/com/majkeylab/qrscannercreator/QrImageDecoder.kt). If the text is readable but the expected action is missing, compare [ScanResult](app/src/main/java/com/majkeylab/qrscannercreator/ScanResult.kt) and [DeviceActions](app/src/main/java/com/majkeylab/qrscannercreator/DeviceActions.kt).
 
 ## Install
 
@@ -49,4 +64,8 @@ Scanning and creation run locally. Camera frames, selected images, and QR conten
 
 Coffee contributions do not remove ads or activate Premium. For private support, email [majkeylab@gmail.com](mailto:majkeylab@gmail.com).
 
-Copyright © 2026 Majkey25.
+Copyright © 2026 Majkey25. The original source is available under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md).
+
+## Contributing
+
+Anyone can contribute. See [Contributing](CONTRIBUTING.md) for the fork-and-PR process and how to check your change.

@@ -1,0 +1,1 @@
+Při čtení QR kódů pro Wi-Fi se zachová nastavení skryté sítě i zabezpečení WPA3. Během ručního zadávání a výběru obrázku se skenování pozastaví. Po otočení obrazovky zůstanou vyplněné údaje ve formuláři. Tvorba QR kódů i načítání kontaktů a log probíhají na pozadí. Obdélníková loga si v náhledu i ve sdíleném obrázku zachovají původní proporce.

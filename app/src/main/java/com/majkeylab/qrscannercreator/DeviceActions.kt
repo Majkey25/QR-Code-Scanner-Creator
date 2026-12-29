@@ -1,6 +1,7 @@
 package com.majkeylab.qrscannercreator
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -8,6 +9,7 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSuggestion
 import android.os.Build
+import android.os.PersistableBundle
 import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.Settings
@@ -16,7 +18,7 @@ enum class ActionOutcome {
     STARTED,
     COPIED,
     WIFI_SUGGESTED,
-    WIFI_PASSWORD_COPIED,
+    WIFI_SETTINGS,
 }
 
 object DeviceActions {
@@ -33,7 +35,7 @@ object DeviceActions {
                 is ScanResult.Geo -> context.launch(result.mapsIntent())
                 is ScanResult.Event -> context.launch(result.calendarIntent())
                 is ScanResult.Text -> {
-                    context.copy(result.raw)
+                    context.copyQrContent(result.raw)
                     ActionOutcome.COPIED
                 }
             }
@@ -50,14 +52,17 @@ object DeviceActions {
 }
 
 private fun connectWifi(context: Context, wifi: ScanResult.Wifi): ActionOutcome {
-    if (wifi.encryption in setOf(WifiEncryption.WEP, WifiEncryption.UNKNOWN)) {
-        if (wifi.password.isNotEmpty()) context.copy(wifi.password)
-        return context.launch(Intent(Settings.Panel.ACTION_WIFI)).let { ActionOutcome.WIFI_PASSWORD_COPIED }
+    val builder = WifiNetworkSuggestion.Builder()
+    when (wifi.encryption) {
+        WifiEncryption.OPEN -> Unit
+        WifiEncryption.WPA -> builder.setWpa2Passphrase(wifi.password)
+        WifiEncryption.WPA3 -> builder.setWpa3Passphrase(wifi.password)
+        WifiEncryption.WEP, WifiEncryption.UNKNOWN -> {
+            context.launch(Intent(Settings.Panel.ACTION_WIFI))
+            return ActionOutcome.WIFI_SETTINGS
+        }
     }
-
-    val builder = WifiNetworkSuggestion.Builder().setSsid(wifi.ssid)
-    if (wifi.encryption == WifiEncryption.WPA) builder.setWpa2Passphrase(wifi.password)
-    val suggestion = builder.build()
+    val suggestion = builder.setSsid(wifi.ssid).setIsHiddenSsid(wifi.hidden).build()
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         return context.launch(
@@ -110,8 +115,14 @@ private fun ScanResult.Event.calendarIntent(): Intent =
         putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMillis)
     }
 
-private fun Context.copy(value: String) {
-    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("QR content", value))
+internal fun Context.copyQrContent(value: String, sensitive: Boolean = false) {
+    val clip = ClipData.newPlainText("QR content", value)
+    if (sensitive) {
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
 }
 
 private fun Context.launch(intent: Intent): ActionOutcome {

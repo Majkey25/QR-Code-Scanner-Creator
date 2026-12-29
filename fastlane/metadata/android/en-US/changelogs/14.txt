@@ -1,0 +1,1 @@
+Scanning a Wi-Fi code now preserves hidden network and WPA3 settings. Scanning pauses while you type or choose an image. Your draft survives screen rotation. The app generates QR codes and loads contacts and logos in the background. Rectangular logos keep their proportions in previews and shared images.
